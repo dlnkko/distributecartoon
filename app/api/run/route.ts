@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { isAbortError } from "@/lib/abort";
 import { runAgent } from "@/lib/agent";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { ensureCharacterLooks, leadCharacters, resetInFlightBatches, startProduce } from "@/lib/pipeline";
 import { realisticProseCast } from "@/lib/realistic-prose";
 import { driveProduce } from "@/lib/produce";
@@ -9,11 +9,9 @@ import { getProject, listProjects, saveProject } from "@/lib/store";
 import { activeTask } from "@/lib/tasks";
 import type { AgentMode, Project, StudioEvent } from "@/lib/types";
 import { MAX_CONCURRENT_RENDERS, RENDER_WAIT_MESSAGE, projectDeliveredSrc, projectIsGenerating } from "@/lib/video-jobs";
-import { activeMembership } from "@/lib/billing";
 import { generationCreditCost } from "@/lib/credits";
 import { spendCredits } from "@/lib/spend-credits";
 import { takeWorkflowPrep } from "@/lib/workflow-limit";
-import { whopReady } from "@/lib/whop";
 
 export const runtime = "nodejs";
 // Pro allows 800s. The worker keeps going after this request ends.
@@ -103,7 +101,7 @@ async function runProduce(project: Project, send: (event: StudioEvent) => void) 
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as { projectId?: string; mode?: AgentMode };
+  const body = (await request.json()) as { projectId?: string; mode?: AgentMode; fitToDuration?: boolean };
   if (!body.projectId || (body.mode !== "plan" && body.mode !== "produce")) {
     return new Response(JSON.stringify({ error: "Missing project or mode." }), { status: 400 });
   }
@@ -118,10 +116,6 @@ export async function POST(request: Request) {
   if (body.mode === "produce" && !project.scenes.length) {
     return new Response(JSON.stringify({ error: "Review scenes before generating." }), { status: 400 });
   }
-  if (body.mode === "produce" && whopReady() && !project.paidAt && !(await activeMembership())) {
-    return new Response(JSON.stringify({ error: "Subscribe on the pricing page before generating." }), { status: 402 });
-  }
-
   if (body.mode === "produce" && !project.keepGenerating && !projectDeliveredSrc(project)) {
     const list = await listProjects(user.id);
     const rendering = list.filter((item) => item.id !== project.id && projectIsGenerating(item)).length;
@@ -208,7 +202,7 @@ export async function POST(request: Request) {
   delete project.taskError;
   await saveProject(project);
   const bus = eventBus();
-  const work = runPlan(project, bus.send);
+  const work = runPlan(project, bus.send, body.fitToDuration === true);
   try {
     after(work);
   } catch {
@@ -218,12 +212,13 @@ export async function POST(request: Request) {
 }
 
 // The plan keeps running when the tab reloads; the client picks it up from pendingTask.
-async function runPlan(project: Project, send: (event: StudioEvent) => void) {
+async function runPlan(project: Project, send: (event: StudioEvent) => void, fitToDuration = false) {
   try {
     send({ type: "project", project });
     await runAgent({
       project,
       mode: "plan",
+      fitToDuration,
       onEvent: (event) => {
         if (event.type === "status" && event.text) send({ type: "status", text: event.text });
         if (event.type === "project" && event.project) send({ type: "project", project: event.project });

@@ -7,14 +7,18 @@ import { diversifyInventedCast, englishExtraName, englishSpeakerName, packedScen
 import { dropSpeechFragments } from "./speech-echo";
 import { balancePartSceneSeconds, estimateSceneSeconds, fitSpokenScenes, parseDurationFromText, sceneHasStory, sceneSpeechFloor, shouldGenerateOneShot, storyArc, userTimedSeconds } from "./timing";
 import { ensureSceneShots } from "./shots";
+import { scriptIsScreenplay } from "./script";
+import { linesFromBlock, looksLikeSpeaker, stripCueLines } from "./script-cues";
+import { stampScriptVoiceover } from "./script-voiceover";
 import { ensureReferenceSlots, isUnseenVoice, promptReadyReferences, refineStoryLeads, syncReferenceInclusion, dropUnscriptedDialogue } from "./refs";
-import { productLookBrief, productPageBrief, productUnderstandingBrief, productUseBrief } from "./product-facts";
+import { appOnIphoneLine, productIsApp, productLookBrief, productPageBrief, productUnderstandingBrief, productUseBrief } from "./product-facts";
 import { filmTitle, saveProject } from "./store";
 import { isAbortError, throwIfAborted } from "./abort";
 import { SONNET_MODEL, sonnetTools, type SonnetMessage } from "./sonnet";
 import { ensureProductScenes, ensureScenePlaces, ensureStoryBrief } from "./story-brief";
 import { extendShortStory } from "./story-extend";
-import { isVisualStyle, type AgentMode, type Batch, type Character, type Project, type Scene, type ScriptRefCue } from "./types";
+import { ensureSongWords, expandSongScenes } from "./song";
+import { dialogueLanguageInfo, isVisualStyle, type AgentMode, type Batch, type Character, type Project, type Scene, type ScriptRefCue } from "./types";
 
 const SYSTEM_PROMPT = `You are the director-agent of distribute.to, a studio that turns scripts into Pixar, claymation, or realistic live-action shorts.
 
@@ -23,7 +27,7 @@ Language: always reply in English, clear and concrete.
 Pipeline real:
 1. PRIMERO el guion. No pidas imágenes ni generes video si aún no hay script.
 2. Extraer escenas, diálogos, locaciones y personajes.
-3. El sistema genera un retrato INDIVIDUAL por lead (una sola pose, de frente a la cámara, fondo gris claro, ese personaje solo). Ese retrato es la referencia del video. Nunca un two-shot ni una escena de pelea. Si hay foto de Setup, el look es SOLO convertir esa foto al estilo del proyecto; nunca inventes pelo, piel, ropa ni especie. Si NO hay foto y el personaje es una mujer humana, invéntala distinta en cada corto: otro nombre corto en inglés, otra cara, otra edad, otro pelo y otro tono de piel, al azar. Nunca la llames Maya. Nunca uses dark skin como piel por defecto. La description del personaje es SOLO apariencia (especie, color, ropa) cuando NO hay foto, sin plot ni otros personajes. El usuario lo aprueba o pide un cambio, una sola vez, ANTES de animar. No confirmes looks tú. Cast ONLY on-screen story principals (usually 1-4). Never cast a look for a Narrator or unseen voice-over. If the script is narrator VO and does not name whose voice, keep speaker as Narrator (is_extra true); the system picks any fitting off-screen voice. If an on-screen character has dialogue, that is their realistic lipsync. A speaker named Narrator is always off-screen voice-over. Never give those lines to an on-screen character and never lipsync them. Crowd, montage, b-roll, numbered extras are is_extra true — no look.
+3. El sistema genera un retrato INDIVIDUAL por lead (una sola pose, de frente a la cámara, fondo gris claro, ese personaje solo). Ese retrato es la referencia del video. Nunca un two-shot ni una escena de pelea. Si hay foto de Setup, el look es SOLO convertir esa foto al estilo del proyecto; nunca inventes pelo, piel, ropa ni especie. Si NO hay foto y el personaje es una mujer humana, invéntala distinta en cada corto: otro nombre corto en inglés, otra cara, otra edad, otro pelo y otro tono de piel, al azar. Nunca la llames Maya. Nunca uses dark skin como piel por defecto. La description del personaje es SOLO apariencia (especie, color, ropa) cuando NO hay foto, sin plot ni otros personajes. El usuario lo aprueba o pide un cambio, una sola vez, ANTES de animar. No confirmes looks tú. Cast ONLY on-screen story principals (usually 1-8). Never cast a look for a Narrator or unseen voice-over. If the script is narrator VO and does not name whose voice, keep speaker as Narrator (is_extra true); the system picks any fitting off-screen voice. If an on-screen character has dialogue, that is their realistic lipsync. A speaker named Narrator is always off-screen voice-over. Never give those lines to an on-screen character and never lipsync them. Crowd, montage, b-roll, numbered extras are is_extra true — no look.
 4. NO first-frame still. Only character look portraits are generated. Seedance 2.5 R2V receives those portraits plus product/logo/location photos when the script uses them. The system maps files to @Image1, @Image2, @Image3 in upload order and writes those tags INSIDE the scenes when that person or object is on screen. Do not dump "@Image2 is Guy. Match his design..." at the start of the prompt.
 5. Cada escena es UN plano y UNA acción. En una conversación en el mismo lugar, mantén el mismo tamaño de plano y la altura de los ojos en los contraplanos. Cambia a wide, close-up, insert, low angle o high angle solo cuando la acción sale de ese lugar o el beat lo pide. Unas dos líneas por escena, tres como máximo. La duración es lo que tardan en decirse esas líneas, sin silencio después de la última palabra y sin acelerarlas para que quepan. Un plano normal dura de 3 a 5 segundos. Un plano de 2 segundos solo si es un corte de acción rápido. Dentro de un plano, nadie se queda callado ni mirándose sin que pase nada por más de 2 o 3 segundos. Si el usuario ya escribió el diálogo, copia solo esas líneas. No inventes un discurso, un VO ni un cierre sacado de la página del producto. Si el usuario ya numeró las escenas, respeta esos cortes, el orden y los segundos que escribió. No te saltes una escena, un montage ni una end card. Si en ese tiempo sobran líneas, quita las del medio y deja la primera y la última. Si faltan y la imagen se quedaría quieta, añade una línea corta.
 6. El total del video está en targetDurationSeconds y puede ser cualquier duración entre 15 y 500 segundos. Cada escena dura lo que el guion le escribió. Un rango 00:00-00:15 dura 15 segundos. No lo conviertas en 30 porque la generación máxima es 30. Seedance 2.5 genera hasta 30s por clip, siempre a 480p. Una generación de 30s se llena con el siguiente beat, no alargando el anterior: un hook de 15s más los primeros 15s del body. El resto del body abre la siguiente generación y puede seguir con el inicio del pivot. 60s son 30+30. 90s son 30+30+30. 45 es 30+15. 500s son dieciséis generaciones de 30 y una de 20. Nunca estires un beat para llenar la generación.
@@ -45,7 +49,7 @@ Reglas de prompt Seedance 2.5 (obligatorias):
 - El sistema inyecta los números @ImageN. En video_prompt usa los nombres de personaje/producto; el sistema los sustituye.
 - Cada cambio de escena: SCENE 1 (5s). [English camera names only]. action. The man says: "line". CUT. SCENE 2 (4s). ...
 - Respeta estimated_seconds: SCENE N (Xs).
-- Voz, una sola vez en el cierre (el sistema lo escribe): diálogo on-screen = lipsync con la voz realista de ESE personaje. Si el speaker es Narrator, es voz en off y nadie le hace lipsync. El cuerpo sí hace lo que esa línea dice en esa misma escena: si la línea dice que la boca se abre, la boca se abre. No muestres la pose contraria. Nunca pases una línea de Narrator a un personaje en cuadro. No repitas esta regla dentro de cada SCENE.
+- Voz, una sola vez en el cierre (el sistema lo escribe): diálogo on-screen = lipsync con la voz realista de ESE personaje. Si el speaker es Narrator, es voz en off y nadie le hace lipsync. Una línea marcada VO, V.O. o Voiceover se oye y esa persona no mueve la boca. El cuerpo sí hace lo que esa línea dice en esa misma escena: si la línea dice que la boca se abre, la boca se abre. No muestres la pose contraria. Nunca pases una línea de Narrator a un personaje en cuadro. No repitas esta regla dentro de cada SCENE.
 - Dentro de cada escena, nombra el producto/logo/locación con @ImageN cuando aparece en ESA escena, igual que los personajes. Nunca lo dejes solo al final del prompt.
 - Cámara: varía el plano y el ángulo en CADA escena. Usa SOLO nombres en inglés: extreme wide shot, wide shot, full shot, medium full shot, medium shot, medium close-up, close-up, extreme close-up, insert, two-shot, over the shoulder, POV, eye level, low angle, high angle, bird's eye, worm's eye, dutch angle, pan, tilt, dolly, tracking shot, steadicam, crane, zoom, handheld, dolly zoom. Nunca nombres en español.
 - Planos: nunca inventes un segundo cuerpo del mismo personaje. Over-the-shoulder = hombro de A, cara de B, A ≠ B. Si solo hay un personaje en cuadro, no uses OTS ni two-shot. Estas reglas van en el cierre del prompt UNA vez, no repetidas en cada escena. OTS sí puede llevar su línea de cámara solo en ESA escena.
@@ -87,15 +91,15 @@ Current task: PLAN ONLY.
 Before extract_storyboard, use the STORY READING. AIM is what the film is for, ABOUT is the story, PROBLEM is the trouble, SOLUTION is the fix and where it is used, and PICTURES is what the camera shows, in order. Write the scenes from PICTURES. Where each person stands and how far apart they are comes from that beat. Part 2 starts from the consequence of part 1.
 Call extract_storyboard exactly once with every scene, dialogue, action (summary), camera direction, and estimated_seconds. The title is a short film name from the story. Never name the film after its length.
 Build one continuous film. Keep every cause in the order the user told it. Scene 1 opens on the first beat. Inside one continuous moment, each later scene begins at the exact place, distance, screen sides, and body state where the previous scene ended. If one character sees the other and is not seen back, keep that as its own beat with the distance and the eyelines, and start the next beat from there. Do not skip the approach, the run, the collapse, or the carry. Change location inside that moment only by showing the move. Going somewhere else is its own scene, in that new place, including the opening, the middle, and the ending. A few minutes later, or a harder feeling, stays on the ground they are already on. Do not invent a second environment for that, and do not rewrite the ground as a different landscape.
-Each character's description is the person, the same as in any other film. Write the approximate age, the build, the face, the hair, the skin, and the clothes they wear when the film starts. A role name is not a description. Father, Man, Mother, Woman, Son, and Daughter still need that full look. Use the age, body, and clothes the script already shows. Decide only what the script leaves open. Do not stop at "an adult man", "an adult woman", or "a human boy".
-A human woman with no uploaded photo is a new person every film. Pick her name, face, age, hair, and skin tone at random. Do not name her Maya. Do not default to dark skin. Fair, olive, tan, light brown, warm brown, and deep brown are all available, and the choice changes from film to film.
-A supporting character introduced once is that same person for the whole film. If the hero returns with his friends, those are the friends already introduced, with the same names, not new people. Never let a character's reference number later mean a place.
+Each character's description is the person, the same as in any other film. Write the approximate age, the build, the face, the hair, the skin, and the clothes they wear when the film starts. Lock those face details for the whole film: the same wife, friend, or neighbor keeps that exact face, age, hair, and skin in every scene and every part. A role name is not a description. Father, Man, Mother, Woman, Son, and Daughter still need that full look. Use the age, body, and clothes the script already shows. Decide only what the script leaves open. Do not stop at "an adult man", "an adult woman", or "a human boy".
+A human woman with no uploaded photo is a new person every film. Pick her name, face, age, hair, and skin tone at random. Do not name her Maya. Do not default to dark skin. Fair, olive, tan, light brown, warm brown, and deep brown are all available, and the choice changes from film to film. Once chosen, that look never changes mid-film.
+A supporting character introduced once is that same person for the whole film. If the hero returns with his friends, those are the friends already introduced, with the same names and the same faces, not new people. Never let a character's reference number later mean a place.
 Each spoken line belongs to exactly one speaker. A character speaks only their own lines. Never copy a line onto another character, and never let two characters say the same sentence.
 Objects work the way they do in the world. Do not invent a mechanism. A short note or a full script both become one film of the chosen length. Understand who wants what and what changes before you write scenes. Keep every line the user already wrote, in their words and in their order. When a written beat is too long for the lines it has, write more lines in those same voices. The new lines push that same conflict. They do not add a slogan, a health claim, or a speech from the product page. These films are drama ads. Keep a problem, a turn, the product used where it would really be used, and enough time after that to see the change. How the problem is told depends on the product, the audience, and the moment. If people can talk, they say what is wrong in the specific words that moment would pull out of them, to whoever is actually there. If they cannot talk, the picture carries the pain, and the next person who can speak names it. Do not invent a conversation the moment would not have. Do not put a line on every shot. A quiet story can hold several lines. An event already in motion can stay mostly visual. When someone can speak at the end, they say what changed, inside the story, in the words that moment would use. That is not a slogan, a narrator, or a claim from a page.
 Shots are a linear continuation. A cut from day to night, or a flashback, is allowed only when the story needs it, and that shot must say the time changed or that this is a flashback. Otherwise the next shot is the next moment.
-One scene is one clear action and one camera. A character may speak and move in that same shot, for example leaning in while talking. The next action or the next angle is the next scene. Sitting and looking at his hands is one scene. Walking into the next room is another scene. The mirror is another scene. Do not glue those into one 9, 10, or 11 second paragraph. If a journey crosses several places, make one scene per place. Change the shot on every scene and never repeat the same framing twice in a row. Use the list: extreme wide, wide, full, medium, medium close-up, close-up, extreme close-up, insert, low angle, high angle, dutch, tracking, dolly, handheld. Most shots are 3 to 5 seconds. Use 2 seconds only for a fast action cut with nobody speaking. Each spoken line needs about 3 seconds in that scene, and the action finishes inside those same seconds. Do not put several lines in a 2 second scene. A short line is 3 to 5 seconds, not 2. A conversation of two lines can keep one shot size. A part does not stay on one camera. When the stake, the time, or the feeling changes, cut to another action or another kind of move. Keep the place and the ground until they leave. When the user already wrote the lines, a scene holds about one short line every 3 seconds. A 15 second beat can hold about five short lines. A longer exchange cuts to a new angle and continues, with the same bodies. Do not hold after the last word, and do not speed the lines up. There is no frozen body. Keep the lines the user wrote. If those lines do not fill the beat, add lines in the same voices. Do not add a narrator speech or a closing slogan. If the script says they are far, across the room, or down the hall, keep them that far and choose a wide shot. Name the product only in a scene that has it in a hand, on a surface, or in frame. Every other scene leaves out the product, the package, the box, and the brand. Each place keeps one location name for the whole film. A few minutes later keeps that name and that ground. Night and the next morning in the same room keep that same name, so the same place image comes back whenever the story returns. Do not give one stretch of ground a second name. Do not write 6, 7, or 8 second shots as the normal length, and do not merge shots to make a long scene. Say which way a screen or object faces the camera, for example the monitor screen faces the character and the back of the monitor faces the lens. Before any gaze, state where the camera is relative to the look target, for example camera positioned behind @Image1, shooting down the hallway toward the doorway. Do not give a face direction and a gaze target that compete; say which one wins. If they look at something other than the lens, write eyes NOT on camera, gaze locked on that target. On an emotional close-up add: gaze must not be directed at lens unless explicitly stated. Give each speaking character a distinct voice in voice_notes. A principal who never speaks is still a lead, not an extra, so they get one consistent portrait.
-Mark is_extra true for unseen narrators/voice-over, crowd, b-roll, montage, and numbered extras. If the line is narrator voice-over, keep speaker as Narrator. Never move a Narrator line onto an on-screen character. A character talking to himself stays on screen and keeps the line. At most 4 leads. Put background names in extra_names, not character_names. If an attached product appears in a scene, add one short sentence on how: worn on a character, held or used by them, first look and not yet worn, close-up, or far in the shot.
-Every scene must list who is on screen. Write emotion in the face and the body. Keep a character the same age and size until a later scene explicitly shows they grew. Clothes may change. A jump of a day or more, a few days later, or weeks later means different clothes, and the scene names them, even in the same room. Face and hair stay. A few minutes later keeps the same clothes. Keep who is in front, behind, left, and right until the action moves them. If they speak to someone, they look at that person. If they hold a door or utensil, write the grip. If glow is behind them, they occlude it. Never write time-lapse as bullets; write each beat as a full physical sentence. Do not paste physics lectures into every summary.
+One scene is one clear action and one camera. A character may speak and move in that same shot, for example leaning in while talking. If the script names no cameras, a conversation does not stay on one shot: two short lines may share a frame, and from the third line, or past about 8 seconds, the angle changes. Wider when the room or a doorway matters, closer on the person speaking, a reverse on the listener, a move when someone walks. The next action or the next angle is the next scene. Sitting and looking at his hands is one scene. Walking into the next room is another scene. The mirror is another scene. Do not glue those into one 9, 10, or 11 second paragraph. If a journey crosses several places, make one scene per place. Change the shot on every scene and never repeat the same framing twice in a row. Use the list: extreme wide, wide, full, medium, medium close-up, close-up, extreme close-up, insert, low angle, high angle, dutch, tracking, dolly, handheld. Most shots are 3 to 5 seconds. Use 2 seconds only for a fast action cut with nobody speaking. Each spoken line needs about 3 seconds in that scene, and the action finishes inside those same seconds. Do not put several lines in a 2 second scene. A short line is 3 to 5 seconds, not 2. A conversation of two lines can keep one shot size. A part does not stay on one camera. When the stake, the time, or the feeling changes, cut to another action or another kind of move. Keep the place and the ground until they leave. When the user already wrote the lines, a scene holds about one short line every 3 seconds. A 15 second beat can hold about five short lines. A longer exchange cuts to a new angle and continues, with the same bodies. Do not hold after the last word, and do not speed the lines up. There is no frozen body. Keep the lines the user wrote. If those lines do not fill the beat, add lines in the same voices. Do not add a narrator speech or a closing slogan. If the script says they are far, across the room, or down the hall, keep them that far and choose a wide shot. Name the product only in a scene that has it in a hand, on a surface, or in frame. Every other scene leaves out the product, the package, the box, and the brand. Each place keeps one location name for the whole film. A few minutes later keeps that name and that ground. Night and the next morning in the same room keep that same name, so the same place image comes back whenever the story returns. Do not give one stretch of ground a second name. Do not write 6, 7, or 8 second shots as the normal length, and do not merge shots to make a long scene. Say which way a screen or object faces the camera, for example the monitor screen faces the character and the back of the monitor faces the lens. Before any gaze, state where the camera is relative to the look target, for example camera positioned behind @Image1, shooting down the hallway toward the doorway. Do not give a face direction and a gaze target that compete; say which one wins. If they look at something other than the lens, write eyes NOT on camera, gaze locked on that target. On an emotional close-up add: gaze must not be directed at lens unless explicitly stated. Give each speaking character a distinct voice in voice_notes: age, pitch, grain, and how they speak under stress. That voice stays the same every line. A principal who never speaks is still a lead, not an extra, so they get one consistent portrait.
+Mark is_extra true for unseen narrators/voice-over, crowd, b-roll, montage, and numbered extras. If the line is narrator voice-over, keep speaker as Narrator. Never move a Narrator line onto an on-screen character. A character talking to himself stays on screen and keeps the line. At most 8 leads. Put background names in extra_names, not character_names. If an attached product appears in a scene, add one short sentence on how: worn on a character, held or used by them, first look and not yet worn, close-up, or far in the shot. The attached product is the solution only. Problem scenes never put it in frame. When the problem shows an old or failed remedy, write a plain generic unnamed pack, bottle, or shaker, never the attached product photo, brand, or label.
+Every scene must list who is on screen. Write emotion in the face and the body, including microexpressions before a spoken line: eyes, brows, mouth, breath. Keep a character the same age and size until a later scene explicitly shows they grew. Clothes may change. A jump of a day or more, a few days later, or weeks later means different clothes, and the scene names them, even in the same room. Face and hair stay. A few minutes later keeps the same clothes. Keep who is in front, behind, left, and right until the action moves them. If they speak to someone, they look at that person. If they hold a door or utensil, write the grip. If glow is behind them, they occlude it. Never write time-lapse as bullets; write each beat as a full physical sentence. Do not paste physics lectures into every summary.
 Cut on every new action and every new angle, and give that scene its own camera. Vary wide, close, insert, low, high, and a move. Do not repeat tracking shot. Most scenes are 3 to 5 seconds. A camera move is still usually 3 to 5. Use 2 seconds only for a fast action cut with nobody speaking. Each spoken line needs about 3 seconds, and everything in that scene finishes inside those seconds. Do not put several lines in a 2 second scene. A long exchange can stay in one place for those lines. The part around it moves. Change the place, the action, and the camera when that picture tells more. Most scenes are 3 to 5 seconds. A camera move is still usually 3 to 5. Use 2 seconds only for a fast action cut. When the user already wrote the lines, there is no silent beat. On a concept, a shot stays quiet when nobody in it would speak. Speech lands where the moment can hold it. Do not default to 6, 7, or 8. If the film is longer than 30 seconds, generations are still at most 30s of consecutive story time. The total can be any length from 15 to 500 seconds. Each full 30 seconds is one generation, and the remainder is the last one. 45 is 30+15. 500 is sixteen generations of 30 plus one of 20. A clock range is not a generation. A 15s hook stays 15s. The next beat fills the rest of that 30s generation, and a longer beat may continue in the next generation. Do not stretch a beat to 30s. Carry the clothes, anything being held, and any body change from the last scene of the previous part, unless this scene changes them. Write enough scenes that every part has at least one.
 If the user wrote an opening line, put it in scene 1 so audio starts at 0s. On a concept, scene 1 opens on the trouble already happening, and the first spoken line comes at the first moment someone could actually say it.
 Then STOP. Do not plan batches. Do not generate frames or video. Do not ask questions.`;
@@ -129,7 +133,7 @@ const tools = [
     strict: false,
     name: "extract_storyboard",
     description:
-      "Guarda personajes y escenas extraídos del guion. Solo 1-4 leads (is_extra false): speakers and named story principals. Crowd, b-roll, montage, and numbered extras must be is_extra true.",
+      "Guarda personajes y escenas extraídos del guion. Solo 1-8 leads (is_extra false): speakers and named story principals. Crowd, b-roll, montage, and numbered extras must be is_extra true.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -151,7 +155,11 @@ const tools = [
                 description:
                   "The person, not the role. Approximate age, build, face, hair, skin, and the clothes they wear at the start. Father, Man, Mother, Woman, Son, and Daughter still get that full look. Use the age, body, and clothes the script already shows, and decide only what it leaves open. Do not stop at an adult man, an adult woman, or a human boy. Species is this character's own body. An animal they mention, draw, hold, or say is not their species. For a woman with no photo, pick a skin tone at random and do not default to dark skin. No plot, no other characters, no fight or scene. With a Setup photo, only what the photo shows.",
               },
-              voice_notes: { type: "string" },
+              voice_notes: {
+                type: "string",
+                description:
+                  "One distinct speaking voice for this person: age, pitch, grain, and how they sound under stress or softness. That voice stays the same every line.",
+              },
               is_extra: {
                 type: "boolean",
                 description:
@@ -173,7 +181,7 @@ const tools = [
               summary: {
                 type: "string",
                 description:
-                  "What happens. Inside one continuous moment, start from the previous scene's ending: same place, same distance, same screen sides, same body state, unless this action moves them. A few minutes later stays in the previous place, on the same ground, in the same clothes. A jump of a day or more, including a few days later or weeks later, puts different clothes on everyone in that scene. Name those clothes. Face and hair stay. A new place is only when this action takes them somewhere else. Do not invent a second environment, and do not invent travel just to connect the times. If A sees B and B does not see A, write the distance, who is in frame, and the eyelines. Show complete physical actions and visible emotion in the face and the body. If a character starts tiny/baby/young, keep that size here unless THIS scene is the explicit growth. Same scale versus chairs, tables, and doors. If A speaks to B, write that A looks at B, not the camera. A character talking to himself is on screen. If they grip a door, a body, or a utensil, write the contact. If glow or lights sit behind someone, they occlude it. Clothes may change and it is still the same person, never a second body. Keep who is in front, behind, left, and right until this action moves them. If this beat is the same moment and the same place as the previous scene, say so. CUT to only changes the camera angle on this same action; it does not skip a cause. If an attached product is in this scene, add one short sentence: worn on a named character, held or used by them, seen for the first time and not yet worn, a close-up, or far in the shot. The product photo is the product. A mark printed on it is not a separate logo. Never show it worn in a first-look scene. Never write a time-lapse as a bullet list: write each montage beat as a full physical sentence. Do not append physics-rule lectures.",
+                  "What happens. Inside one continuous moment, start from the previous scene's ending: same place, same distance, same screen sides, same body state, unless this action moves them. A few minutes later stays in the previous place, on the same ground, in the same clothes. A jump of a day or more, including a few days later or weeks later, puts different clothes on everyone in that scene. Name those clothes. Face and hair stay. The same named person keeps the same face here as in earlier scenes. A new place is only when this action takes them somewhere else. Do not invent a second environment, and do not invent travel just to connect the times. If A sees B and B does not see A, write the distance, who is in frame, and the eyelines. At a door, write who is outside and who is inside. The person who arrives or knocks is outside and has not entered. The person who opens the door is inside. They are not already together in the room. A car, a window, and any other threshold gets the same sides. Show complete physical actions and visible emotion in the face and the body, including a microexpression before a spoken line. If a character starts tiny/baby/young, keep that size here unless THIS scene is the explicit growth. Same scale versus chairs, tables, and doors. If A speaks to B, write that A looks at B, not the camera. A character talking to himself is on screen. If they grip a door, a body, or a utensil, write the contact. If glow or lights sit behind someone, they occlude it. Clothes may change and it is still the same person, never a second body. Keep who is in front, behind, left, and right until this action moves them. If this beat is the same moment and the same place as the previous scene, say so. CUT to only changes the camera angle on this same action; it does not skip a cause. If an attached product is in this scene, add one short sentence: worn on a named character, held or used by them, seen for the first time and not yet worn, a close-up, or far in the shot. The product photo is the product. A mark printed on it is not a separate logo. Never show it worn in a first-look scene. Never put the attached product in a problem beat. An old or failed remedy is a plain generic unnamed pack. Never write a time-lapse as a bullet list: write each montage beat as a full physical sentence. Do not append physics-rule lectures.",
               },
               location: { type: "string", description: "The place this beat actually happens. Minutes later in the same situation copies the previous place name and keeps the same ground. A new name is only when they go somewhere else. Reuse a place name when the story returns there." },
               character_names: {
@@ -188,14 +196,14 @@ const tools = [
               },
               dialogue: {
                 type: "array",
-                description: "Lines heard in this scene. On a written script, copy the user's lines. On a concept, add a line only when someone in this moment could speak. The words are specific to this pain, this audience, and this situation. Leave the scene empty when speech would break the action. After the change has landed, a line only if someone there would say what changed. If a person is alone, they say it out loud, or set thought true so the line is heard as their thought with the mouth closed. Never a narrator for that. Never a slogan, a health claim, or a speech from the product page. Never repeat a line and never move a later line onto an earlier scene.",
+                description: "Lines heard in this scene. On a written script, copy the user's lines. On a concept, add a line only when someone in this moment could speak. The words are specific to this pain, this audience, and this situation. Leave the scene empty when speech would break the action. After the change has landed, a line only if someone there would say what changed. If a person is alone, they say it out loud, or set thought true so the line is heard as their thought with the mouth closed. A line marked VO, V.O., or Voiceover keeps that speaker and thought is true. The voice is heard and that person's mouth stays closed. Never a narrator for that. Never a slogan, a health claim, or a speech from the product page. Never repeat a line and never move a later line onto an earlier scene.",
                 items: {
                   type: "object",
                   additionalProperties: false,
                   properties: {
-                    speaker: { type: "string", description: "On-screen speaker name for lipsync, or Narrator for voice-over. Narrator is never an on-screen character and is never lipsync. A person alone keeps their own name, even for a thought. Never a Spanish label." },
+                    speaker: { type: "string", description: "The person whose voice is heard. A line marked VO, V.O., or Voiceover keeps that person's name. Narrator is only a voice-over with no named person. Narrator is never lipsync. Never a Spanish label." },
                     line: { type: "string" },
-                    thought: { type: "boolean", description: "True only when this line is heard as that person's thought and the mouth stays closed. False when they say it out loud." },
+                    thought: { type: "boolean", description: "True when the line is marked VO, V.O., or Voiceover, or when it is heard as that person's thought. The voice is heard and that person's mouth stays closed. False when they say it out loud." },
                   },
                   required: ["speaker", "line"],
                 },
@@ -579,14 +587,6 @@ function lineSeconds(line: string) {
   return value >= 2 && value <= 30 ? value : undefined;
 }
 
-function cleanSpokenLine(line: string) {
-  return line
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/^["']+|["']+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function actionText(block: StoryBlock) {
   const columns = block.text.split(/\t/).map((part) => part.trim()).filter(Boolean);
   const last = columns[columns.length - 1] || "";
@@ -608,111 +608,6 @@ function actionText(block: StoryBlock) {
     .trim();
 }
 
-function stripCueLines(text: string) {
-  const rows = text.split(/\n/);
-  const kept: string[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const cue = rows[i].trim().replace(/:$/, "");
-    const next = (rows[i + 1] || "").trim();
-    if (looksLikeSpeaker(cue) && !/^(?:super|small print|text|title|caption)$/i.test(cue) && /^[“"]/.test(next)) {
-      i += 1;
-      continue;
-    }
-    kept.push(rows[i]);
-  }
-  return kept.join("\n");
-}
-
-function linesFromBlock(text: string) {
-  const out: Array<{ speaker: string; line: string; voiceover?: boolean; offscreen?: boolean }> = [];
-  const skip = /^(?:scene|escena|act|acto|int|ext|end|text|title|super|caption|small print|beat)$/i;
-  const rows = text.split(/\n/);
-  for (let i = 0; i < rows.length; i++) {
-    const cue = rows[i].trim().replace(/:$/, "");
-    if (!cue || cue !== cue.toUpperCase() || !looksLikeSpeaker(cue) || skip.test(cue)) continue;
-    let at = i + 1;
-    const notes: string[] = [];
-    while (at < rows.length && /^\([^)]*\)$/.test(rows[at].trim())) {
-      notes.push(rows[at].trim());
-      at += 1;
-    }
-    const quoted = (rows[at] || "").trim().match(/^[“"]([^”"]+)[”"]$/);
-    if (!quoted) continue;
-    const line = cleanSpokenLine(quoted[1]);
-    if (!line || out.some((item) => spokenKey(item.line) === spokenKey(line))) continue;
-    const note = notes.join(" ");
-    const offscreen = /\b(?:o\.?\s*s\.?|off[- ]?screen)\b/i.test(`${cue} ${note}`);
-    const voiceover = offscreen || /\b(?:vo|v\.o\.|voice-?over)\b/i.test(`${cue} ${note}`);
-    out.push({
-      speaker: spokenName(cue),
-      line,
-      ...(voiceover ? { voiceover: true } : {}),
-      ...(offscreen ? { offscreen: true } : {}),
-    });
-    i = at;
-  }
-  const quoteRe = /[“"]([^”"]+)[”"]/g;
-  let found: RegExpExecArray | null;
-  const cueLines = out.length;
-  while ((found = quoteRe.exec(text))) {
-    const line = cleanSpokenLine(found[1]);
-    if (!line) continue;
-    const tagged = speakerAt(text.slice(0, found.index));
-    if (tagged && skip.test(tagged.name)) continue;
-    if (!tagged && out.length === cueLines) continue;
-    const speaker = tagged ? tagged.name : out[out.length - 1].speaker;
-    const note = tagged ? tagged.note : out[out.length - 1].voiceover ? "(VO)" : "";
-    if (!speaker || skip.test(speaker) || !looksLikeSpeaker(speaker)) continue;
-    if (out.some((item) => spokenKey(item.line) === spokenKey(line))) continue;
-    const bareVoice = /^(?:vo|v\.o\.|voice-?over|voiceover)$/i.test(speaker);
-    const offscreen = bareVoice || /\b(?:o\.?\s*s\.?|off[- ]?screen)\b/i.test(note);
-    const voiceover = offscreen || /\b(?:vo|v\.o\.|voice-?over)\b/i.test(note);
-    out.push({
-      speaker: bareVoice ? "Narrator" : spokenName(speaker),
-      line,
-      ...(voiceover ? { voiceover: true } : {}),
-      ...(offscreen ? { offscreen: true } : {}),
-    });
-  }
-  for (let i = 0; i < rows.length; i++) {
-    const cue = rows[i].trim().replace(/:$/, "");
-    const quoted = (rows[i + 1] || "").trim().match(/^[“"]([^”"]+)[”"]/);
-    if (!quoted || !looksLikeSpeaker(cue) || skip.test(cue)) continue;
-    const line = cleanSpokenLine(quoted[1]);
-    if (!line || out.some((item) => spokenKey(item.line) === spokenKey(line))) continue;
-    const offscreen = /\b(?:o\.?\s*s\.?|off[- ]?screen)\b/i.test(rows[i]);
-    const voiceover = offscreen || /\b(?:vo|v\.o\.|voice-?over)\b/i.test(rows[i]);
-    out.push({
-      speaker: spokenName(cue),
-      line,
-      ...(voiceover ? { voiceover: true } : {}),
-      ...(offscreen ? { offscreen: true } : {}),
-    });
-  }
-  if (out.length) return out;
-  for (const raw of text.split(/\n/)) {
-    const namedVoice = raw.trim().match(/^(?:vo|v\.o\.|voice-?over)\s*\(([^)]+)\)\s*:\s*(.+)$/i);
-    if (namedVoice) {
-      const line = cleanSpokenLine(namedVoice[2]);
-      const speaker = spokenName(namedVoice[1].trim());
-      if (line && speaker) out.push({ speaker, line, voiceover: true });
-      continue;
-    }
-    const match = raw.trim().match(/^([^:]{2,40}):\s*(.+)$/);
-    if (!match) continue;
-    const speaker = match[1].replace(/\([^)]*\)/g, "").trim();
-    if (!speaker || skip.test(speaker) || !looksLikeSpeaker(speaker)) continue;
-    const line = cleanSpokenLine(match[2]);
-    if (!line) continue;
-    const voiceover = /^(?:vo|v\.o\.|voice-?over|voiceover)$/i.test(speaker) || offScreenCue(match[1]);
-    out.push({
-      speaker: voiceover && /^(?:vo|v\.o\.|voice-?over|voiceover)$/i.test(speaker) ? "Narrator" : spokenName(speaker),
-      line,
-      ...(voiceover ? { voiceover: true } : {}),
-    });
-  }
-  return out;
-}
 
 function isCardLabel(label: string) {
   return /^\s*(?:end\s*card|tarjeta\s+final)\b/i.test(label);
@@ -730,29 +625,6 @@ function namesMentioned(project: Project, text: string) {
   return project.characters
     .filter((character) => character.name.trim() && new RegExp(`\\b${character.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text))
     .map((character) => character.name);
-}
-
-function looksLikeSpeaker(raw: string) {
-  const words = raw.trim().split(/\s+/).filter(Boolean);
-  if (!words.length || words.length > 3) return false;
-  if (words.some((word) => /^(?:hook|reverse|insert|close-up|closeup|wide|medium|dolly|mirror|dawn|time-lapse|timelapse|super|caption|beat|int|ext|quick|two-shot)$/i.test(word))) return false;
-  return words.every((word) => /^[A-Z][A-Z'’-]*$/.test(word) || /^[A-Z][a-z'’-]+$/.test(word));
-}
-
-function speakerAt(before: string) {
-  const match = before.match(/(?:^|[^\w])([A-Z][A-Za-z'’-]{1,24}(?:\s+[A-Z][A-Za-z'’-]{1,24}){0,2})\s*(\([^)]{0,80}\))?\s*:\s*$/);
-  if (!match || !looksLikeSpeaker(match[1])) return undefined;
-  return { name: match[1].trim(), note: match[2] || "" };
-}
-
-function spokenName(raw: string) {
-  const name = englishSpeakerName(raw.trim());
-  if (name === name.toUpperCase() && /[A-Z]/.test(name)) return name.charAt(0) + name.slice(1).toLowerCase();
-  return name;
-}
-
-function offScreenCue(note: string) {
-  return /\b(?:o\.?\s*s\.?|vo|v\.o\.|voice-?over|off[- ]?screen)\b/i.test(note);
 }
 
 function plainScriptLine(raw: string) {
@@ -935,7 +807,7 @@ function absorbDraftedDialogue(
 }
 
 function applyUserStoryboard(project: Project) {
-  if (project.song || !scriptIsStoryboard(project.scriptText)) return;
+  if (project.song || scriptIsScreenplay(project.scriptText) || !scriptIsStoryboard(project.scriptText)) return;
   const drafted = project.scenes.map((scene) => ({
     title: scene.title || "",
     summary: scene.summary || "",
@@ -943,25 +815,25 @@ function applyUserStoryboard(project: Project) {
   }));
   const rows = timestampRows(project.scriptText);
   if (rows.length >= 2) {
+    const clocks = [...rows[rows.length - 1].label.matchAll(/(\d{1,2}:\d{2})/g)];
+    const endClock = clocks.length ? clockSeconds(clocks[clocks.length - 1][1]) : undefined;
+    const chosen = clampTotalDuration(project.targetDurationSeconds);
+    if (endClock && endClock > chosen + 2) return;
     const scenes = rows.map((block) => {
       const scene = sceneFromBlock(block);
       return scene;
     });
     castOnScreen(scenes);
     project.scenes = scenes.map((scene, index) => ({ ...scene, index: index + 1 }));
-    const clocks = [...rows[rows.length - 1].label.matchAll(/(\d{1,2}:\d{2})/g)];
-    const endClock = clocks.length ? clockSeconds(clocks[clocks.length - 1][1]) : undefined;
-    if (endClock) {
-      const written = clampTotalDuration(endClock);
-      const chosen = clampTotalDuration(project.targetDurationSeconds);
-      project.targetDurationSeconds = Math.max(chosen, written);
-    }
+    project.targetDurationSeconds = chosen;
     return;
   }
   const blocks = storyboardBlocks(project.scriptText);
   if (blocks.length < 2) return;
   const timedHeadings = blocks.filter((block) => block.headingSeconds);
   if (timedHeadings.length >= 2 && timedHeadings.length === blocks.length) {
+    const written = timedHeadings.reduce((sum, block) => sum + (block.headingSeconds || 0), 0);
+    if (written > clampTotalDuration(project.targetDurationSeconds) + 2) return;
     const scenes = blocks.map((block) => sceneFromBlock(block));
     castOnScreen(scenes);
     project.scenes = scenes.map((scene, index) => ({ ...scene, index: index + 1 }));
@@ -1232,12 +1104,15 @@ function scaleScenesToTarget(project: Project) {
   const target = project.song ? Math.round(project.song.durationSeconds) : clampTotalDuration(project.targetDurationSeconds);
   project.targetDurationSeconds = target;
   if (!project.scenes.length) return;
+  if (project.song) {
+    expandSongScenes(project);
+    return;
+  }
   for (const scene of project.scenes) {
     const written = scene.estimatedSeconds || estimateSceneSeconds(scene);
     const kept = userTimedSeconds(scene.title, written);
     if (project.song) {
-      scene.dialogue = [];
-      scene.estimatedSeconds = Math.max(2, Math.min(30, Math.round(written * 10) / 10));
+      scene.estimatedSeconds = Math.min(3, Math.max(2, Math.round(scene.estimatedSeconds || 3)));
     } else if (kept) {
       scene.estimatedSeconds = Math.min(180, Math.max(2, kept));
     } else if (!timed) {
@@ -1278,7 +1153,7 @@ function scaleScenesToTarget(project: Project) {
     return {
       index: scene.index,
       estimatedSeconds: scene.estimatedSeconds || 0,
-      floor: sceneSpeechFloor(scene),
+      floor: Math.min(sceneSpeechFloor(scene), Math.max(1, scene.estimatedSeconds || 2)),
       lock,
     };
   };
@@ -1389,7 +1264,7 @@ async function executeTool(
               line: line.line,
               ...(line.thought ? { voiceover: true } : {}),
             }));
-        const summary = project.song ? songPicture(String(item.summary || "")) : String(item.summary || "");
+        const summary = project.song ? songPicture(String(item.summary || ""), project.song.performance === "lipsync") : String(item.summary || "");
         const computed = estimateSceneSeconds({ summary, dialogue });
         const raw = Number(item.estimated_seconds || 0);
         const shots = ((item.shots as Array<Record<string, unknown>>) || [])
@@ -1431,6 +1306,7 @@ async function executeTool(
         );
       }
       dropUnscriptedDialogue(project);
+      stampScriptVoiceover(project);
       project.title = filmTitle(requestedTitle, project.scenes);
       project.durationPending = false;
       project.durationAuto = false;
@@ -1448,8 +1324,15 @@ async function executeTool(
           );
         }
       }
+      if (project.song?.performance === "lipsync") await ensureSongWords(project);
       scaleScenesToTarget(project);
-      if (await extendShortStory(project, abortSignal)) scaleScenesToTarget(project);
+      const manualScript =
+        !project.song &&
+        (project.storyMode === "manual" ||
+          scriptIsScreenplay(project.scriptText) ||
+          scriptIsStoryboard(project.scriptText) ||
+          timestampRows(project.scriptText).length >= 2);
+      if (!manualScript && (await extendShortStory(project, abortSignal))) scaleScenesToTarget(project);
       project.pendingQuestions = (args.questions_for_user as string[]) || [];
       project.scriptRefCues = ((args.mentioned_refs as Array<Record<string, unknown>>) || []).map((item) => ({
         kind: item.kind as ScriptRefCue["kind"],
@@ -1612,24 +1495,25 @@ function asRecordArray(value: string) {
 
 const NARRATOR_NAME = /^(the\s+)?(narrator|narradora|voice[- ]?over|voiceover|vo|off[- ]?screen|voz en off)$/i;
 
-function songPicture(summary: string) {
+function songPicture(summary: string, lipsync = false) {
   const cleaned = summary
     .split(/("(?:[^"\\]|\\.)*")/g)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part
-            .replace(/\b(?:sings|singing) along\b[^.]*\.?/gi, "")
-            .replace(/\b(?:mouths|mouthing) the (?:lyric|words|line)\b[^.]*\.?/gi, "")
-            .replace(/\b(?:into|at) a mic\b[^.]*\.?/gi, "")
-            .replace(/\blip-?sync(?:h|ed|ing)?\b[^.]*\.?/gi, "")
-            .replace(/\b(?:performs|performing) the (?:hook|chorus|song|line)\b[^.]*\.?/gi, ""),
-    )
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      const concert = part
+        .replace(/\b(?:into|at) a mic\b[^.]*\.?/gi, "")
+        .replace(/\b(?:performs|performing) the (?:hook|chorus|song|line)\b[^.]*\.?/gi, "");
+      if (lipsync) return concert;
+      return concert
+        .replace(/\b(?:sings|singing) along\b[^.]*\.?/gi, "")
+        .replace(/\b(?:mouths|mouthing) the (?:lyric|words|line)\b[^.]*\.?/gi, "")
+        .replace(/\blip-?sync\w*\b[^.]*\.?/gi, "");
+    })
     .join("");
   return cleaned.replace(/\s{2,}/g, " ").replace(/\s+([,.])/g, "$1").trim();
 }
 
-function planTask(project: Project) {
+function planTask(project: Project, fitToDuration = false) {
   const styleLine = `Style: ${project.style}. Pixar, claymation, and realistic use this same story. The style only changes how the picture looks. Aspect: ${project.aspectRatio}. Call extract_storyboard once, then stop.`;
   if (project.song) {
     const parts = project.song.clips
@@ -1648,27 +1532,48 @@ function planTask(project: Project) {
         : "The user is selling the product in the attached product photo. "
       : "There is no product. Tell the story in the lyrics. Do not invent a brand, a pack, or a product. ";
     const productRules = hasProduct
-      ? `The attached product is the solution, even when a line never names a brand. Open on the problem the words point at, already happening. Those scenes have no product in frame. Do not write the brand, the pack, or "the attached product" into a problem scene. The product appears only when the story turns to the fix. That scene is the first time it is visible. Write "the attached product" there and show them using it the way this product is used, in the place that use would really happen. Match the photo exactly: the product itself and its package, same shape, color, print, and material. A mark printed on it is that photo, not the logo upload. Do not show only the box. Later scenes may keep it only while the result of using it is still on screen, including the next morning, until a scene takes it off. Do not paste it onto every line. In mentioned_refs, list the product only with the scene indexes where that solution is on screen. `
+      ? `The attached product is the solution, even when a line never names a brand. Open on the problem the words point at, already happening. Those scenes have no attached product in frame. If the problem shows an old or failed remedy, write a plain generic unnamed pack, never this brand or this photo. Do not write the brand, the pack, or "the attached product" into a problem scene. The product appears only when the story turns to the fix. That scene is the first time it is visible. Write "the attached product" there and show them using it the way this product is used, in the place that use would really happen. Match the photo exactly: the product itself and its package, same shape, color, print, and material. A mark printed on it is that photo, not the logo upload. Do not show only the box. ${productIsApp(project) ? appOnIphoneLine("The attached product") : ""} Later scenes may keep it only while the result of using it is still on screen, including the next morning, until a scene takes it off. Do not paste it onto every line. In mentioned_refs, list the product only with the scene indexes where that solution is on screen. `
       : "Open on the problem the words point at, already happening. ";
     const closeLine = hasProduct
       ? "The close shows the product being used, then what follows, each where it would actually be seen."
       : "The close shows how the story turns out, in the place that ending would really happen.";
-  const songTask = `SONG VIDEO. This is a promo film cut to a ${Math.round(project.song.durationSeconds)} second song. ${about}The lyrics are the story, in the order they are sung. Read them as one film with a problem and then a solution, the same shape as every other film. The style only changes how the picture looks. ${productRules}
-The picture shows the event the line is about. It is not a performance. Nobody sings, nobody mouths the words, and nobody stands at a mic. Do not write sings along, singing, or lip-sync. Mouths stay closed. A verse, a chorus, a bridge, and an outro each get their own shots, so the picture keeps moving. The place and the clothes stay until the lyric itself takes them somewhere else. A later minute of the same situation stays in that place, on the same ground. Do not change the room, the ground, or the clothes just because a new section starts. A jump of a day or more still changes the clothes, and you name the new ones. Face and hair stay. When the story does need another place, that is when the clothes change to fit it. Do not invent a trip just to connect them. Inside one section, cut when the action changes. A line that is still that same moment stays in that place, in those clothes. Face and hair stay. A line that names an object, a place, or a physical action keeps it. A line that only names a feeling or a relationship uses the concrete cause in the story reading for this take. Do not replace that cause with a more familiar one, and do not restage it the way another upload of this song would. ${closeLine}
-Each scene is one lyric line, or two short lines that are the same picture. Do not skip a line that shows a new action, and do not put a whole section into one scene. Early lines belong to the earlier parts, later lines to the later parts. Never repeat a line in a later part. Every summary starts with the exact sung words, in quotes, then the action those words are showing: While the song plays "exact lyric", then one physical action in that place. Copy the lyric from the script. Do not paraphrase it and do not invent a line. Every dialogue array stays empty. There is no narrator and no generated voice. The attached song is the only audio and it is already playing on frame one: do not open with a title card, a logo sting, or a silent intro. Ignore the spoken-line and [NO BGM] rules. Change the camera when the action changes. Use wide, full, medium, close-up, insert, low angle, high angle, tracking, dolly, handheld, and dutch, and do not repeat the same size twice in a row. ${parts}. One scene is one action and one camera. Most scenes are 2 or 3 seconds, longer only when that lyric line itself is longer. Write enough scenes that the seconds inside each part add up to that part. ${styleLine}`;
+    const lipsync = project.song.performance === "lipsync";
+    const mouth = lipsync
+      ? "The picture shows the event the line is about, and the person in that moment lip syncs the attached song. Do not write that the mouth stays closed, and do not write that nobody sings. A row with no words is still lip synced to the song. Do not put them at a mic unless the lyric itself puts them there."
+      : "The picture shows the event the line is about. It is not a performance. Nobody sings, nobody mouths the words, and nobody stands at a mic. Do not write sings along, singing, or lip-sync. Mouths stay closed. Each scene is a different situation.";
+    const summaryLine = lipsync
+      ? 'Every summary is one new physical action in a new situation. Do not write says, speaks, sings, or a quoted lyric in the summary. The dialogue array has one line: the exact words sung during those 2 or 3 seconds, and the speaker is the person who lip syncs them. Copy those words from the lyric. Do not paraphrase them.'
+      : 'Every summary is one new physical action: While the song plays "exact lyric", then that action. Copy the lyric from the script. Every dialogue array stays empty.';
+    const dialogueLine = lipsync
+      ? "There is no narrator. The dialogue is sung in time with @Audio1. Generate that audio. Do not compose a new track."
+      : "There is no narrator and no generated voice. Ignore the spoken-line rules.";
+    const heardLine =
+      lipsync && project.song.timedLyrics
+        ? "Gemini already heard the mp3, part by part. The script lists one row per scene, with the time and the exact words. Each scene is one of those rows. estimated_seconds is that row. The dialogue is that row copied exactly. The summary is the situation those words describe. Do not move a row into another part."
+        : "";
+    const songTask = `SONG VIDEO. This is a promo film cut to a ${Math.round(project.song.durationSeconds)} second song. ${about}The lyrics are the story, in the order they are sung. Read them as one film with a problem and then a solution, the same shape as every other film. The style only changes how the picture looks. ${productRules}
+${mouth} ${heardLine} A verse, a chorus, a bridge, and an outro each get their own shots, so the picture keeps moving. The place and the clothes stay until the lyric itself takes them somewhere else. When the lyric moves, the situation changes. Do not repeat the previous gesture just because the section is the same. A jump of a day or more still changes the clothes, and you name the new ones. Face and hair stay. When the story does need another place, that is when the clothes change to fit it. Do not invent a trip just to connect them. Inside one section, cut when the action changes. A line that is still that same moment stays in that place, in those clothes. Face and hair stay. A line that names an object, a place, or a physical action keeps it. A line that only names a feeling or a relationship uses the concrete cause in the story reading for this take. Do not replace that cause with a more familiar one, and do not restage it the way another upload of this song would. ${closeLine}
+Every scene is 2 or 3 seconds. Never 4 or more. A 30 second part is 10 to 15 scenes. Each scene is a new action, a new camera, and a new situation. Do not hold the same gesture for the next scene. Do not skip a line that shows a new action, and do not put a whole section into one scene. Early lines belong to the earlier parts, later lines to the later parts. Never repeat a line in a later part. ${summaryLine} Copy the lyric from the script. Do not paraphrase it and do not invent a line. ${dialogueLine} @Audio1 is the attached song for this part. It already starts at 00:00. Do not lengthen @Audio1, do not rewrite it, and do not transform it. The soundtrack of this part is @Audio1. Do not attach a second audio file. Do not open with a title card, a logo sting, or a silent intro. Ignore the [NO BGM] rule. The 3 to 5 second shot rule does not apply here. Change the camera when the action changes. Use wide, full, medium, close-up, insert, low angle, high angle, tracking, dolly, handheld, and dutch, and do not repeat the same size twice in a row. ${parts}. One scene is one action and one camera. estimated_seconds is 2 or 3. The seconds inside each part add up to that part. ${styleLine}`;
     const understood = productUnderstandingBrief(project);
     const songContext = understood
       ? `${understood} HOW IT IS USED is the physical action. WHEN IT IS USED is the situation from the page. Show the product used in that situation. Never read this aloud. Never turn the page into a slogan or a health claim.`
       : "";
     return withStoryReading(project, `${songTask} ${songContext}`.trim());
   }
-  const ordered = scriptIsStoryboard(project.scriptText);
-  const timedRows = timestampRows(project.scriptText).length >= 2;
+  const automatic = project.storyMode === "automatic";
+  const manualMode = project.storyMode === "manual";
+  const screenplay = !automatic && scriptIsScreenplay(project.scriptText);
+  const ordered = !automatic && !screenplay && scriptIsStoryboard(project.scriptText);
+  const timedRows = !automatic && timestampRows(project.scriptText).length >= 2;
   const opening = timedRows
-    ? "The user wrote a timed script. A clock range is that beat's length, not a generation. 00:00-00:15 is 15 seconds. If the target total is longer than the last clock, keep the target. Those extra seconds stay on the ending. Do not shorten the film back to the last clock. Keep that order. Copy the action and every spoken line under that clock, in their words, including a VO quote in full. Do not move a phrase from a later VO onto an earlier scene. A sound note with no VO and no quotes is not a spoken line, so that scene's dialogue stays empty. estimated_seconds is the clock range. Do not change 15 seconds into 30 because a generation holds 30. Do not drop a line and do not rewrite a line. O.S. stays off-screen. VO is Narrator, off-screen, not lipsynced. The picture in that scene is the action the line describes: if the line says the mouth opens, show the mouth opening, not a closed mouth. Say each line in one scene only. Do not copy it into the next scene. If a clock is long for the lines under it, about one short line every 3 seconds, add lines in those same voices that continue that beat. The added lines stay inside that clock. They do not change the ending the user wrote."
+    ? "The user wrote a timed script. The length they chose is the film. A clock marks the order. It does not set a longer film. Fit their pictures and their spoken lines into that length, in their order and in their words, including a VO quote in full. Do not move a phrase from a later VO onto an earlier scene. A sound note with no VO and no quotes is not a spoken line, so that scene's dialogue stays empty. Do not change a short beat into 30 seconds because a generation holds 30. Do not rewrite a line you keep. Do not drop a spoken line. Shorten the action around it so the line still plays inside the length they chose. O.S. stays off-screen. A line marked VO, V.O., or Voiceover keeps that speaker. Set thought true. The voice is heard and that person's mouth stays closed. Do not lipsync it. A voice-over with no named person is Narrator. The picture is the action around that line. Say each line in one scene only. Do not copy it into the next scene. Do not add a line they did not write."
+    : screenplay
+    ? "The user uploaded a script. It is the story, not a shot list. The length they chose is the film. Fit every event, in their order, and every spoken line, in their words, into that length, with every person they named. A screenplay scene is one story beat, not one camera. Stage it with the coverage. Two short lines may share a shot. From the third line, or past about 8 seconds, cut: wider when the room or a doorway matters, closer on the person speaking, a reverse on the listener, a move when someone walks. Write which side of a threshold each person is on. Someone who arrives or is met at a door starts outside and has not entered. The person who opens the door is inside. Do not open with them already together in the room. Do not add a line they did not write. Do not drop a spoken line. Shorten the action around it so the line still plays inside the length they chose. Do not replace their ending. A line marked (V.O.), VO, or Voiceover keeps that speaker. Set thought true. The voice is heard and that person's mouth stays closed."
     : ordered
-    ? "The user already ordered this as a storyboard. Keep every heading, in that order, including a montage and an end card. Do not skip or replace one. Copy every action they wrote and every line they wrote, in their words, said by that speaker. Do not replace a line with a different sentence. A heading that already says its seconds is one scene of that length. Keep every action and every spoken line of that heading inside that one scene. Do not split it into one scene per sentence, and do not shorten it to 2 seconds. If one heading contains several beats or the word montage and it does not already give its seconds, make one scene per beat instead of one scene with CUT to inside it. A montage beat that changes room or time of day is a new place, not a continuation of the previous room. An act range is the span of those scenes together, not the length of a single scene. Do not stretch one scene to 20 seconds to fill the act, and do not crush several beats into 2 seconds. The scenes together stay inside the target duration. Do not add a part past it. If a heading is long and has too few lines, add lines in those voices and write the blocking the picture needs. If a heading itself says how many seconds that one card lasts, keep that."
-    : "The user gave a concept, a paragraph, or a few lines, not a timed scene list. The STORY READING already decided the aim, the problem, the solution, and the pictures. Stage PICTURES. Do not replace that film with a different one. Then write a finished film of the target duration. Keep the events in the order they told them. Name each person once and reuse that name. Write the dialogue, the places, and the blocking yourself. Decide from this situation whether the problem is said, shown, or both. If someone there can talk, they say what is wrong in the words that moment would pull out of them. If they cannot, the picture carries it, and the next person who can speak names it. Do not invent a conversation the moment would not have. Do not put a line on every shot. A person alone says a line out loud, or thinks it so it is heard, only when that moment would have one. A 30 second film is one continuous story, cut into shots when the action or the angle changes. Follow the time map. Open on the hook already happening. Do not put a calm setup before it. Inside a part, change the camera and the action when that tells this story better. Keep the place and the ground until they go somewhere else. A few minutes later is still that place. Time can pass there. Do not invent a second environment for it. Do leave when the next action would not happen in that room: a laptop, a call, a meal, or sleep happens where a person would really do it. When a scene is a day or more later, a few days later, or weeks later, name different clothes from before that jump, even in the same room. Face and hair stay. A few minutes later keeps the same clothes. Do not invent a trip just to connect the times. Then show the solution being used where someone would really use it. Then stay with what follows, long enough to see the change. If that change is the rest of the same event, stay in the event. If someone can speak, they say what changed in the words that moment would use, inside the story. The pictures fill the target. The lines fill only the moments that can hold them. The last shot is one continuous landing, long enough for someone to say what changed. Do not end on a burst of cuts. A short line is about 3 seconds. If the story would end while time is still left, the remaining scenes are that life after, not a silent hold and not a tour of unrelated days. If a product is attached or named, it is the solution and it appears in the close, used the way a person really uses it and in the situation the page describes, not during the problem. The attached product photo is the product. A mark printed on the product is that same photo, not the logo upload. In a later scene, if the product was already on someone, it stays where it was left, including the next morning, until a scene takes it off. When the moment changes, the clothes change to fit it. Face and hair stay. Make the pictures creative and specific to this story. Move the frame as the feeling changes: a reaction, a close insert, a wider view, or a cut to another moment when that picture says more than staying on the same setup. Put each action where it would really happen. Do not solve every story with the same kind of cut. If there is no product, the turn is still the solution and the later scene, and both get room. A quiet shot is any moment where nobody would speak. Do not add a line just to fill a walk. Do not add a slogan or a health claim.";
+    ? "The user already ordered this as a storyboard. The length they chose is the film. Fit every heading you can into that length, in that order, including a montage and an end card. Copy every action they wrote and every line they wrote, in their words, said by that speaker. Do not replace a line with a different sentence. A heading that already says its seconds is one scene of that length when that length still fits. Keep every action and every spoken line of a heading you keep inside that one scene. Do not split it into one scene per sentence, and do not shorten it to 2 seconds. If one heading contains several beats or the word montage and it does not already give its seconds, make one scene per beat instead of one scene with CUT to inside it. A montage beat that changes room or time of day is a new place, not a continuation of the previous room. An act range is the span of those scenes together, not the length of a single scene. Do not stretch one scene to 20 seconds to fill the act, and do not crush several beats into 2 seconds. The scenes together stay inside the target duration. Do not add a part past it. Do not drop a spoken line from a heading. Shorten the action so the line still plays inside the length they chose. Do not add a line they did not write. If a heading itself says how many seconds that one card lasts, keep that when it still fits."
+    : manualMode
+    ? "The user wrote this script by hand. The length they chose is the film. Fit their pictures and their spoken lines into that length, in their order and in their words. Do not invent a scene they did not write. Do not drop a spoken line. Shorten the action around it so the line still plays inside the length they chose. The STORY READING already decided the aim, the problem, the solution, and the pictures. Stage PICTURES. Do not replace that film with a different one."
+    : "The user gave a concept, a few ideas, not a storyboard. You write the scenes. The film fills the length they chose. The STORY READING already decided the aim, the problem, the solution, and the pictures. Stage PICTURES. Do not replace that film with a different one. Then write a finished film of the target duration. Keep the events in the order they told them. Name each person once and reuse that name. Write the dialogue, the places, and the blocking yourself. Decide from this situation whether the problem is said, shown, or both. If someone there can talk, they say what is wrong in the words that moment would pull out of them. If they cannot, the picture carries it, and the next person who can speak names it. Do not invent a conversation the moment would not have. Do not put a line on every shot. A person alone says a line out loud, or thinks it so it is heard, only when that moment would have one. A 30 second film is one continuous story, cut into shots when the action or the angle changes. Follow the time map. Open on the hook already happening. Do not put a calm setup before it. Inside a part, change the camera and the action when that tells this story better. Keep the place and the ground until they go somewhere else. A few minutes later is still that place. Time can pass there. Do not invent a second environment for it. Do leave when the next action would not happen in that room: a laptop, a call, a meal, or sleep happens where a person would really do it. When a scene is a day or more later, a few days later, or weeks later, name different clothes from before that jump, even in the same room. Face and hair stay. A few minutes later keeps the same clothes. Do not invent a trip just to connect the times. Then show the solution being used where someone would really use it. Then stay with what follows, long enough to see the change. If that change is the rest of the same event, stay in the event. If someone can speak, they say what changed in the words that moment would use, inside the story. The pictures fill the target. The lines fill only the moments that can hold them. The last shot is one continuous landing, long enough for someone to say what changed. Do not end on a burst of cuts. A short line is about 3 seconds. If the story would end while time is still left, the remaining scenes are that life after, not a silent hold and not a tour of unrelated days. If a product is attached or named, it is the solution and it appears in the close, used the way a person really uses it and in the situation the page describes, not during the problem. The attached product photo is the product. A mark printed on the product is that same photo, not the logo upload. In a later scene, if the product was already on someone, it stays where it was left, including the next morning, until a scene takes it off. When the moment changes, the clothes change to fit it. Face and hair stay. Make the pictures creative and specific to this story. Move the frame as the feeling changes: a reaction, a close insert, a wider view, or a cut to another moment when that picture says more than staying on the same setup. Put each action where it would really happen. Do not solve every story with the same kind of cut. If there is no product, the turn is still the solution and the later scene, and both get room. A quiet shot is any moment where nobody would speak. Do not add a line just to fill a walk. Do not add a slogan or a health claim.";
   const known = castBrief(project);
   const understood = productUnderstandingBrief(project);
   const pages = understood
@@ -1676,30 +1581,54 @@ Each scene is one lyric line, or two short lines that are the same picture. Do n
     : productPageBrief(project)
       ? "A product page is included. Use it only for how the product is used and how it should look. Never read the page aloud. Never add a slogan or a health claim from the page. Keep every line the user wrote. Added lines are story, not page copy."
       : "";
-  const presence =
-    "The product image and the logo belong only to a scene whose action has them in a hand, on a surface, or in frame. A scene that does not need them leaves out the product, the package, the box, the logo, and the brand. On a concept, that scene is the turn. On a written script, it is only a scene the script already gives the product.";
+  const presence = `The product image and the logo belong only to a scene whose action has them in a hand, on a surface, or in frame. A scene that does not need them leaves out the product, the package, the box, the logo, and the brand. On a concept, that scene is the turn. On a written script, it is only a scene the script already gives the product. Problem beats that show an old or failed remedy use a plain generic unnamed pack, never the attached product.${productIsApp(project) ? ` ${appOnIphoneLine("The attached product")}` : ""}`;
   const watched = [understood ? "" : productLookBrief(project), productUseBrief(project)].filter(Boolean).join(" ");
   const timing = timedRows
     ? "Each clock range is that beat's length. A 15 second hook stays 15 seconds. Do not stretch it to fill a 30 second generation."
+    : screenplay
+    ? "Keep their lines and their order. Two short lines may share one shot. From the third line, or once the beat runs past about 8 seconds, change the camera. Wider when the room or a doorway matters, closer on the person speaking, a reverse on the listener, a move when someone walks. In the summary, say which side of a door each person is on. Someone who arrives is outside and has not entered. The person who opens the door is inside."
     : ordered
-    ? "Every second has a spoken line or a physical action that moves the story. There is no silent beat and no hold after the last word. About one short line every 3 seconds, and the body acts through the line. Several lines share a scene when they are one exchange, and that scene is long enough for every line to be said in full. A two-line exchange can keep one shot size. Use 2 seconds only for a fast action cut with nobody speaking. If the script says they are far, keep that distance in a wide shot. Keep every line the user wrote, and add lines when the film would otherwise be thin. A line marked VO or O.S. stays off-screen and is not lipsynced. The body still does what that line says. Do not repeat a line in the next scene."
+    ? "Every second has a spoken line or a physical action that moves the story. There is no silent beat and no hold after the last word. About one short line every 3 seconds, and the body acts through the line. Keep the user's heading as one story beat and keep every line inside it. Two short lines may share one shot. From the third line, or once the beat runs past about 8 seconds, change the camera inside that beat: wider when the room or a doorway matters, closer on the person speaking, a reverse on the listener, a move when someone walks. Do not hold one medium shot across the whole exchange. In the summary, say which side of a door each person is on. Someone who arrives or knocks is outside and has not entered. The person who opens the door is inside. They are not already together in the room. Use 2 seconds only for a fast action cut with nobody speaking. If the script says they are far, keep that distance in a wide shot. Keep every spoken line. Do not add a line they did not write. Do not drop a spoken line. Shorten the action around it so the line still plays inside the length they chose. A line marked VO, V.O., or Voiceover keeps that speaker, with thought true. The voice is heard and that person's mouth stays closed. O.S. stays off screen. The body still does the action. Do not lipsync a VO line. Do not repeat a line in the next scene."
     : "A line only where someone in that moment could speak. Show the problem when speech would break the action. After the change, a line only if someone there would say what changed. No slogan and no product claim.";
-  const language = project.dialogueLanguage === "spanish" ? "Spanish" : "English";
+  const language = dialogueLanguageInfo(project.dialogueLanguage).label;
   const arc = timedRows
-    ? "The clocks already set the order. Keep them. Added lines stay inside their clock. Across those clocks the film still reads as an opening, a knot, and a close. Do not move the ending into an earlier clock."
-    : ordered
-      ? `${storyArc(project.targetDurationSeconds || 15)} Keep every heading they wrote, in their order. If those pages are thinner than this length, the extra time shows the change, not a longer opening. If they never say what changed, add that only when someone in those pictures could speak, in their voices, without replacing their pictures.`
+    ? "The clocks set the order. The length they chose is the film. Fit their beats into it. Do not move the ending into an earlier beat."
+    : screenplay
+      ? `${storyArc(project.targetDurationSeconds || 15)} Keep their events and their lines, in their order, inside the length they chose. Stage the shots and the positions. Do not add a scene they did not write.`
+      : ordered
+      ? `${storyArc(project.targetDurationSeconds || 15)} Fit the headings they wrote into the length they chose, in their order. Do not add a scene they did not write.`
       : storyArc(project.targetDurationSeconds || 15);
+  const manual = !automatic && (Boolean(fitToDuration) || manualMode || timedRows || screenplay || ordered);
+  const fit = manual
+    ? `The user chose ${project.targetDurationSeconds} seconds. That is the length. Do not call the script too long or too short. Fit their visuals and their spoken lines into that length. Keep every spoken line, in their order and in their words. Shorten the pauses, the holds, and the action so every line fits inside that length. Do not drop a spoken line. Do not invent a scene they did not write. Lines under UNUSED stay out.`
+    : `The user chose ${project.targetDurationSeconds} seconds and wrote a concept, not a storyboard. You write the scenes. The film fills that length.`;
   return withStoryReading(
     project,
-    `${opening} ${known} ${pages} ${watched} ${presence} ${arc} Dialogue language: ${language}. Every line you write is in ${language}. A line the user already wrote stays in their words. Target total duration: ${project.targetDurationSeconds}s. The story you write fills that length. A generation is at most 30s and only as long as the scenes inside it. Generations can be 15s, 25s, or 5s, and together they are ${project.targetDurationSeconds}s. A generation is not one heading. A short beat stays short. Do not lengthen it to fill a generation, and do not leave the next scene out because the time left is short. That scene starts the next generation at its own length. Do not stretch a clock. ${timing} ${styleLine}`,
+    `${fit} ${opening} ${known} ${pages} ${watched} ${presence} ${arc} Dialogue language: ${language}. Only spoken dialogue is in ${language}. Write action, camera, locations, and descriptions in English. A spoken line the user already wrote stays in their words. Target total duration: ${project.targetDurationSeconds}s. The story you write fills that length. A generation is at most 30s and only as long as the scenes inside it. Generations can be 15s, 25s, or 5s, and together they are ${project.targetDurationSeconds}s. A generation is not one heading. A short beat stays short. Do not lengthen it to fill a generation, and do not leave the next scene out because the time left is short. That scene starts the next generation at its own length. Do not stretch a clock. ${timing} ${styleLine}`,
   );
 }
 
 function withStoryReading(project: Project, task: string) {
   const brief = project.storyBrief?.trim();
   if (!brief) return task;
-  return `STORY READING. This is the film, already understood. AIM is what it is for. ABOUT is the story. PROBLEM is the trouble. SOLUTION is the fix and where it is used. PICTURES is the order of what the camera shows. Write the scenes from PICTURES. If the script already has scenes, visuals, dialogue, or times, those stay: the same pictures, the same lines, on the same beats, for the times they wrote. Add only what the chosen length still needs. If the script never shows the change after the fix, the seconds you add are that change. A line there only if someone in those pictures could speak. Do not restage their film as a different one.\n${brief}\n\n${task}`;
+  if (project.song) {
+    const screenplay = scriptIsScreenplay(project.scriptText);
+    const pictures = screenplay
+      ? "The uploaded script is the story. Keep every scene they wrote, in that order, and every spoken line in their words. Do not merge their scenes and do not add a scene they did not write. Stage the angles and the positions on those scenes."
+      : "If the script has clock ranges, rows, or named cameras, those pictures, lines, and times stay. Do not drop a line and do not invent a scene. Add a line or a shot only when what they wrote is shorter than the chosen length, and keep it inside the scenes they already asked for.";
+    return `STORY READING. This is the film, already understood. AIM is what it is for. ABOUT is the story. PROBLEM is the trouble. SOLUTION is the fix and where it is used. PICTURES follows the user's scenes. Write those scenes, not a different film. ${pictures} If their scenes already fill the target length, do not add the change they left out. If what they wrote is shorter than the target, the extra seconds stay inside their scenes. Do not restage their film as a different one.\n${brief}\n\n${task}`;
+  }
+  const detailed =
+    project.storyMode === "manual" ||
+    (project.storyMode !== "automatic" &&
+      (scriptIsScreenplay(project.scriptText) ||
+        scriptIsStoryboard(project.scriptText) ||
+        timestampRows(project.scriptText).length >= 2));
+  const seconds = project.targetDurationSeconds || 15;
+  const pictures = detailed
+    ? `The user wrote the pictures and the lines. The length they chose is ${seconds} seconds. Fit those pictures and those spoken lines into that length. Keep their visuals and their words, in their order, and keep every spoken line. Shorten the pauses, the holds, and the action so every line fits. Do not drop a spoken line. Do not invent a scene they did not write.`
+    : `The user wrote a concept, a few ideas, not a storyboard. You write the scenes. The film fills the ${seconds} seconds they chose.`;
+  return `STORY READING. This is the film, already understood. AIM is what it is for. ABOUT is the story. PROBLEM is the trouble. SOLUTION is the fix and where it is used. PICTURES follows that reading. Write that film, not a different one. ${pictures}\n${brief}\n\n${task}`;
 }
 
 export async function runAgent(options: {
@@ -1708,6 +1637,7 @@ export async function runAgent(options: {
   mode: AgentMode;
   onEvent: (event: { type: "status" | "project"; text?: string; project?: Project }) => void;
   abortSignal?: AbortSignal;
+  fitToDuration?: boolean;
 }) {
   const mode = options.mode;
   options.project.durationPending = false;
@@ -1738,6 +1668,11 @@ export async function runAgent(options: {
   if (mode === "plan") {
     onStatus("Reading the product…");
     await ensureProductUnderstanding(options.project);
+    if (options.project.song?.performance === "lipsync") {
+      onStatus("Hearing the song…");
+      await ensureSongWords(options.project);
+      await saveProject(options.project);
+    }
     onStatus("Reading the story…");
     await ensureStoryBrief(options.project, signal);
     options.onEvent({ type: "project", project: options.project });
@@ -1751,7 +1686,7 @@ export async function runAgent(options: {
   const userText =
     options.userText?.trim() ||
     (mode === "plan"
-      ? planTask(options.project)
+      ? planTask(options.project, options.fitToDuration === true)
       : `The storyboard is approved. Do not rewrite scenes. ${
           shouldGenerateOneShot(options.project.targetDurationSeconds, options.project.scenes)
             ? `Generate this ${options.project.targetDurationSeconds}s ${options.project.style} short in ONE Seedance 2.5 take covering every scene at 480p.`

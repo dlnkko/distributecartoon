@@ -1,8 +1,8 @@
 import { abortableDelay } from "./abort";
-import { withUserKieKey } from "./kie";
 import { advanceProduce, saveSoon, setProjectSaver, type ProduceState } from "./pipeline";
 import { getProject, saveProject } from "./store";
-import { kieKeyForUser } from "./user-kie";
+import { videoAccountForUser } from "./user-kie";
+import { withVideoAccount } from "./video-account";
 import { activeProjectIds, claimProject, saveClaimedProject, workerEnabled } from "./worker-db";
 import type { Project } from "./types";
 
@@ -51,18 +51,18 @@ async function runDrive(projectId: string, budgetMs: number, options: DriveOptio
   }
 
   if (claimHeld) setProjectSaver(film.id, (next) => saveClaimedProject(next, leaseSeconds()));
-  const apiKey = film.ownerId ? await kieKeyForUser(film.ownerId) : null;
-  if (!apiKey && process.env.NODE_ENV !== "development") {
+  const account = film.ownerId ? await videoAccountForUser(film.ownerId) : null;
+  if (!account?.apiKey && process.env.NODE_ENV !== "development") {
     film.keepGenerating = false;
     const batch = film.batches.find((item) => item.status === "generating_video" || item.status === "planned");
-    if (batch) batch.error = "Add your KIE API key. Video runs on your KIE account.";
+    if (batch) batch.error = "Add your KIE or Revana API key. Video runs on your account.";
     await saveSoon(film);
     if (claimHeld) await saveClaimedProject(film, 0).catch(() => undefined);
     else await saveProject(film).catch(() => undefined);
     return film;
   }
   const drive = () => runSteps();
-  return apiKey ? withUserKieKey(apiKey, drive) : drive();
+  return account?.apiKey ? withVideoAccount(account, drive) : drive();
 
   async function runSteps() {
     let state: ProduceState = "waiting";

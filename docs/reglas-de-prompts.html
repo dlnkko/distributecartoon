@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Reglas de prompts — distribute.to</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm 18mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Calibri, sans-serif; color: #1a1a1a; font-size: 11pt; line-height: 1.45; margin: 0; }
+  h1 { font-size: 22pt; margin: 0 0 4px; letter-spacing: -0.02em; }
+  h2 { font-size: 15pt; margin: 22px 0 8px; page-break-after: avoid; border-bottom: 1px solid #d7d7d7; padding-bottom: 3px; }
+  h3 { font-size: 12.5pt; margin: 16px 0 6px; page-break-after: avoid; }
+  p { margin: 0 0 8px; }
+  ul, ol { margin: 4px 0 10px; padding-left: 18px; }
+  li { margin: 0 0 4px; }
+  q, .en { font-family: Consolas, "Cascadia Mono", monospace; font-size: 9.4pt; background: #f4f4f5; padding: 0 3px; }
+  blockquote { margin: 6px 0 10px; padding: 8px 10px; background: #f6f7f8; border-left: 3px solid #5B8CFF; font-family: Consolas, "Cascadia Mono", monospace; font-size: 9.2pt; white-space: pre-wrap; page-break-inside: avoid; }
+  .meta { color: #444; font-size: 10pt; margin-bottom: 14px; }
+  .note { background: #fff8e8; border: 1px solid #ead7a1; padding: 8px 10px; margin: 8px 0 12px; page-break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 10pt; }
+  th, td { border: 1px solid #ddd; padding: 5px 7px; vertical-align: top; text-align: left; }
+  th { background: #f3f4f6; }
+  code { font-family: Consolas, monospace; font-size: 9.4pt; }
+</style>
+</head>
+<body>
+<h1>Reglas de prompts</h1>
+<p class="meta">distribute.to · estado del código en producción el 14 de octubre de 2026 · commit bbb3d60. Texto en español. Las frases entre comillas o en bloques son el inglés exacto que recibe el modelo.</p>
+
+<div class="note">
+Hay dos modelos de texto y uno de video. GPT-6 Luna escribe el storyboard. El sistema arma después el prompt de cada parte. GPT-6 Luna lo revisa otra vez (Astra). Seedance 2.5 genera el video, máximo 30 segundos, 480p. Las fotos van como @Image1, @Image2… en el orden de subida. Un video de referencia va como @Video1. En una canción, el trozo de audio de esa parte es @Audio1.
+</div>
+
+<h2>1. Cómo se arma un video</h2>
+<ol>
+<li>El usuario pega un guion, un concepto o una canción.</li>
+<li>Luna llama a <code>extract_storyboard</code> una vez y se detiene. No genera video en ese paso.</li>
+<li>El sistema reparte las escenas en partes de como máximo 30 segundos. Cada escena conserva su propia duración. Si una parte suma 18 segundos, el clip dura 18. Solo se acorta si la suma pasa de 30.</li>
+<li>Por cada parte, <code>simpleScenePrompt</code> escribe el prompt en inglés y mete los tags.</li>
+<li>Astra puede reescribir ese texto. Si se come una cita, un tag, “last 5 seconds”, “do not say them again”, @Audio1 o “sings along”, se descarta la reescritura y se queda el borrador.</li>
+<li>Seedance recibe ese prompt más las imágenes y, si aplica, el video de los últimos 5 segundos de la parte anterior.</li>
+</ol>
+<p>Duraciones totales permitidas: 15, 30, 45, 60, 75, 90, 100 o 120 segundos. El reparto de partes es 45 = 30+15, 60 = 30+30, 75 = 30+30+15, 90 = 30+30+30, 100 = 30+30+30+10, 120 = cuatro partes de 30. Una escena no se parte entre dos generaciones. El aspect ratio del proyecto (16:9 o 9:16) lo pone el sistema. Luna no lo cambia salvo que el usuario lo pida.</p>
+
+<h2>2. La primera frase del video</h2>
+<p>El prompt de video empieza exactamente así, según el estilo:</p>
+<ul>
+<li>Pixar: <span class="en">Pixar style throughout the whole video.</span></li>
+<li>Claymation: <span class="en">Claymation style throughout the whole video.</span></li>
+<li>Realista: <span class="en">realistic commercial, handheld camera fake documentary style. Realistic live-action throughout the whole video.</span></li>
+</ul>
+<p>Después van las escenas. No hay first frame. No se listan todos los @Image al inicio.</p>
+<p>En 9:16 se añade: <span class="en">Vertical 9:16 frame: one continuous space, and left and right stay consistent across cuts.</span> En 16:9: <span class="en">Horizontal 16:9 frame: the wide image is one place, so the extra width must not duplicate anyone or flip who is left, right, in front, or behind.</span> Esa frase de encuadre entra en el camino de respaldo del prompt. El camino principal (<code>simpleScenePrompt</code>) abre solo con la frase de estilo.</p>
+
+<h2>3. Lo que Seedance recibe en cada escena</h2>
+<p>Cada bloque tiene esta forma:</p>
+<blockquote>SCENE N (Xs). [cámara en inglés]. [quién participa]. [acción]. [línea de producto, si sale]. [diálogo o voz]. [mirada]. [lugar, si hay foto].</blockquote>
+<p>Los bloques se unen con <span class="en">CUT.</span> Al final, si no es canción: <span class="en">No background music.</span></p>
+
+<h3>Apertura, cuando no es canción</h3>
+<ul>
+<li>La frase de estilo.</li>
+<li><span class="en">A speaker looks at the person they address while the line is coming out.</span></li>
+<li>Si hay un video de personaje: <span class="en">Speaking characters are @Video, with that reference's own voice. Silent characters, places, and products are @Image. Those numbers stay the same in every generation.</span></li>
+<li>Si no: <span class="en">Characters, places, and products are @Image. Those numbers stay the same in every generation.</span></li>
+<li>El candado de referencias (sección 7).</li>
+<li>Si esta parte continúa la anterior y no hay cola de 5 segundos: <span class="en">This clip picks up straight from the previous part.</span></li>
+<li>Si hay narrador: <span class="en">Narrator lines are off-screen voice-over, no lipsync. During each line, show the action those words describe. A mouth stays closed only when that line is not about the mouth. Say each line once, and do not repeat it in the next shot.</span></li>
+</ul>
+<p>Un plano de más de 3 segundos sin línea hablada añade: <span class="en">From the first second the body keeps moving. Do not hold on a look.</span> Eso obliga movimiento, no diálogo.</p>
+
+<h3>Quién está en cuadro</h3>
+<ul>
+<li>Nadie: <span class="en">No people in this shot.</span></li>
+<li>Uno: <span class="en">Only @Image1 (the woman) participates in this scene.</span></li>
+<li>Dos o más: <span class="en">Only @Image1 (the man) and @Image2 (the woman) participate in this scene. Each face stays on its own tag.</span></li>
+</ul>
+<p>Her o She se nombran “the woman”. Him o He se nombran “the man”. Si hay descripción, se le pegan las primeras palabras del look y la ropa. Un nombre que es pronombre (he, she, him, her, his, hers, they, them) solo se sustituye cuando va en mayúscula, para que “her” y “him” del texto no se conviertan en el personaje.</p>
+
+<h3>Diálogo dentro de la escena</h3>
+<ul>
+<li>En cuadro: <span class="en">@Image1 lipsyncs: "línea"</span></li>
+<li>Fuera de cuadro, pero no narrador: <span class="en">@Image1 off-screen voice: "línea"</span></li>
+<li>Narrador: <span class="en">Voiceover, voice as heard in @Video1: "línea" Show this action while the line plays, not a later pose.</span></li>
+<li>Voiceover de un personaje marcado así: <span class="en">Voiceover in @Image1's voice, no lipsync: "línea" Show this action while the line plays, not a later pose.</span></li>
+</ul>
+<p>La cita se escribe una sola vez. Si la línea dice que la boca se abre, el sistema cambia “mouth stays closed” por “mouth opens”. Una línea de narrador no se pasa a un personaje en cuadro y nadie le hace lipsync. Un personaje que habla consigo mismo se queda en cuadro y la línea es suya.</p>
+<p>Nombres de speaker que cuentan como narrador: narrator, narradora, voice-over, voiceover, vo, off-screen, voz en off.</p>
+
+<h3>Mirada</h3>
+<ul>
+<li>Dos o más personas, y la escena no rompe la cuarta pared: <span class="en">Eyes on another person in the shot, not on the camera.</span></li>
+<li>Una persona: <span class="en">Eyes off the camera, toward the person they address or react to.</span></li>
+<li>En close-up, si no hay otra frase de ojos: <span class="en">Gaze must not be directed at lens unless explicitly stated.</span></li>
+<li>Over the shoulder con dos personas: <span class="en">Camera over [nombre]'s shoulder, facing [el otro].</span> Si solo hay una persona, el sistema cambia OTS y two-shot por un plano de un solo sujeto.</li>
+<li>Si alguien habla y hay oyentes: <span class="en">[hablante] looks at [oyentes] while speaking.</span></li>
+<li>Si el texto es una persecución: <span class="en">The chase heads toward [el último nombre].</span></li>
+</ul>
+<p>Romper la cuarta pared (fourth wall, to camera, into the lens, addresses the viewer) anula la orden de apartar los ojos de la cámara.</p>
+
+<h3>Plano que sigue a otro dentro de la misma escena</h3>
+<p>Desde el segundo plano de una escena el sistema antepone, siempre: <span class="en">Same place, distance, and body as the previous shot.</span></p>
+<p>Si la escena no trae planos guardados, <code>planShots</code> parte el resumen en beats de unas 2 segundos. Una mirada quieta se pega al beat anterior con <span class="en">During the line, …</span> Un beat que solo es una mirada se capa a 3 segundos, salvo que sea el único plano y haya diálogo. Las cámaras rotan y no repiten el mismo tamaño seguido: eye level medium close-up, high angle wide, low angle close-up, tracking full, eye level close-up, handheld medium, eye level wide, eye level medium.</p>
+
+<h3>Cámara permitida</h3>
+<p>Solo nombres en inglés: extreme wide shot, wide shot, full shot, medium full shot, medium shot, medium close-up, close-up, extreme close-up, insert, two-shot, over the shoulder, POV, eye level, low angle, high angle, bird's eye, worm's eye, dutch angle, pan, tilt, dolly, tracking shot, steadicam, crane, zoom, handheld, dolly zoom. Nunca el mismo encuadre dos veces seguidas. El plano cambia cuando cambia la emoción o la distancia. Wide cuando importa la distancia. Más cerca cuando importan la emoción o una acción pequeña.</p>
+
+<h2>4. Producto, logo y lugar</h2>
+<h3>Cuándo se adjunta la foto</h3>
+<p>La foto no entra solo porque el slot exista. Entra si el texto de esa escena la pide de verdad.</p>
+<ul>
+<li>Si la escena niega el objeto, la foto del producto y el logo se quedan fuera. Cuentan como ausencia: no, not, without, never o zero delante de tape, box, pack, packet, package, packaging, pouch, sachet, bottle, jar, tub, product, producto, logo o strip. También: without the product, no product, product stays out, before the product, not in frame, stays out of frame, out of frame.</li>
+<li>Si después de quitar esa negación el texto dice “the box”, “the tape” u otro objeto positivo, la ausencia ya no gana y la foto puede entrar.</li>
+<li>La palabra “mouth” no cuenta como mención de producto. “Tape” sí, salvo que esté negada.</li>
+<li>Etiquetas genéricas no cuentan como nombre: product, product 1, producto, logo, location, character, personaje, reference.</li>
+<li>En una canción el producto es la solución. Las escenas de problema no lo muestran. La foto se adjunta solo en la escena cuya acción ya lo tiene en cuadro.</li>
+<li>No se inventa un uso que el guion no escribió. No se sustituye la acción escrita por alguien usando el producto.</li>
+</ul>
+
+<h3>Cómo se describe cuando sí sale</h3>
+<p>El nombre sale de la página del producto si existe. Un título “Mouth Tape – BoomBoom” se vuelve “BoomBoom Mouth Tape”. Si no hay página, se usa la etiqueta, nunca “Product 1”. Si no hay nombre, se dice “the product in the photo”.</p>
+<p>En el candado de referencias, producto y logo:</p>
+<blockquote>@ImageN is [nombre]. Match the photo exactly: the product itself and its package, same shape, color, print, and material. Do not show only the box. Show it only in a scene whose action already has it in frame. Every other scene leaves it out.</blockquote>
+<p>En la lista de tags:</p>
+<blockquote>@ImageN is [nombre], matching the photo exactly: the product itself and its package, same shape, color, print, and material. Do not show only the box.</blockquote>
+<p>Dentro de la escena, si el producto está en los assets de esa escena:</p>
+<blockquote>@ImageN is [nombre], matching the photo exactly. The product itself and its package, if both are in the photo, keep the same shape, color, print, and material. Do not show only the box. [cómo se usa, si hay página o video]. Do not invent a different design or a different way to use it.</blockquote>
+<p>Si la acción muestra el empaque y el tag no está ya en el texto:</p>
+<blockquote>The product on screen is @ImageN, matching the photo: the item and the package, same shape, color, and print.</blockquote>
+<p>Forma del envase: un stand-up pouch sigue siendo pouch, un sachet sigue siendo sachet, una botella sigue siendo botella. Nunca convertir un pouch en bottle, jar o tub. Misma silueta, cierre, layout de etiqueta, colores y marca. Se dibuja en el estilo del proyecto. No se pega la foto tal cual. El sistema borra las palabras bottle, jar, tub, canister, flask y jug pegadas al tag. “gummies bottle” o “creatine jar” se reescriben como “pack”.</p>
+<p>Nunca se inventa un logo en el set. No se genera un still solo del producto ni un packshot cuando ya hay foto.</p>
+
+<h3>Cómo está puesto</h3>
+<p>Si la escena muestra el producto y el resumen no dice cómo, el sistema añade una frase:</p>
+<ul>
+<li>Primera vez, unbox o lo mira: <span class="en">[nombre] is seen for the first time here, not worn and not already on the character.</span></li>
+<li>Puesto o en las orejas: <span class="en">[nombre] is worn on the character in this shot.</span></li>
+<li>En la mano: <span class="en">[nombre] is held and used by the character, not already worn.</span></li>
+<li>Close-up, insert o macro: <span class="en">[nombre] is a close detail, not worn.</span></li>
+<li>Lejos o al fondo: <span class="en">[nombre] sits far in the shot, not on a character.</span></li>
+<li>Cualquier otro caso: <span class="en">[nombre] only appears as this action says, not worn unless the action puts it on the character.</span></li>
+</ul>
+<p>Una escena de primer vistazo no lo muestra ya puesto. Logo: <span class="en">[nombre] is visible.</span> Lugar: se nombra el tag del lugar.</p>
+
+<h3>Página del producto</h3>
+<p>Entra al planner como <span class="en">PRODUCT PAGE for [nombre] (url):</span> más el texto scrapeado. Se tiran bloques de venta: skip to main content, halloween sale, % off, free shipping, add to cart, shop now, subscribe, sign in, cookie. El uso se saca de hasta tres frases del texto, con tope de unas 380 caracteres.</p>
+<p>Orden al planner: <span class="en">A product page is included. Use it for how the product is used and how it should look, only in a scene the user already puts the product in. Do not invent a different container, dose, or ritual than the page describes. Keep the user's spoken lines.</span></p>
+
+<h3>Video de uso</h3>
+<p>Máximo 20 segundos. Lo ve Gemini 3.8 Flash. La descripción entra así:</p>
+<blockquote>HOW [nombre] IS USED, from the uploaded product video:
+[nota]
+When this product appears, show this exact use. Do not invent a different way to open it, hold it, or apply it.</blockquote>
+<p>Y al planner: <span class="en">A short video shows how this product is actually used. Follow that description whenever the product is on screen. Do not invent another way to use it.</span></p>
+<p>Siempre, producto y logo: <span class="en">The product image and the logo belong only to a scene whose action already shows them. If a scene says the product, the package, the box, or the logo is not there, leave both out of that scene. Do not invent a shot where someone uses the product.</span></p>
+
+<h3>Comer o usar algo</h3>
+<p>Si el texto dice eat, chew, swallow, takes a gummy o puts it in the mouth, y no describe la mano, se añade: <span class="en">On camera, a hand takes it from the pack, lifts it to the mouth, and the character chews.</span> La acción de comer se muestra completa. No se corta con el objeto ya dentro de la boca.</p>
+
+<h2>5. Los últimos 5 segundos de la parte anterior</h2>
+<p>Desde la segunda parte, el sistema corta los últimos 5 segundos del clip anterior y los sube como video de referencia, solo imagen.</p>
+<p>Historia:</p>
+<blockquote>@Video1 is a continuation reference only: the last 5 seconds of the previous part, picture only. Use it so the cut is not abrupt: same clothes, same things in their hands, same body position. Do not play its audio and do not copy its voice. Do not lipsync, quote, or paraphrase any line heard in those 5 seconds. Those words already happened. This part says only the lines written below.</blockquote>
+<p>Canción:</p>
+<blockquote>@Video1 is a continuation reference only: the last 5 seconds of the previous part, so the cut is not abrupt. Use the picture for clothes, hands, and the music already playing. Do not generate those 5 seconds again. Do not have anyone speak a line already heard in that fragment.</blockquote>
+<p>Si en esos 5 segundos hubo diálogo que esta parte no va a repetir, se listan hasta 4 líneas, cada una recortada a 140 caracteres:</p>
+<blockquote>Already said in that 5 second reference, do not say them again: "línea" "línea".</blockquote>
+<p>La frase “last 5 seconds” tiene que sobrevivir. Si Astra o un prompt viejo la pierde, o si aparece @Audio2, el sistema marca el prompt como no listo y lo reconstruye. @Audio2 no existe. El audio de la canción de esta parte es solo @Audio1.</p>
+
+<h2>6. Canción</h2>
+<p>Es un comercial del producto, cortado a la duración de la canción. La letra es la banda sonora, en el orden en que se canta. El producto adjunto es siempre la solución, aunque la letra no nombre marca.</p>
+<ul>
+<li>Abre en el problema: la falta, el estrés, el hábito viejo, el deseo. Esas escenas no tienen producto, marca ni empaque.</li>
+<li>El producto aparece cuando la historia gira al arreglo: el cambio, el alivio, el después. Ahí se escribe “the attached product” y se muestra el uso real. La foto manda: pieza y empaque, misma forma, color, estampado y material. No mostrar solo la caja.</li>
+<li>Las escenas posteriores lo conservan solo mientras se vea el resultado de usarlo. No se pega en cada línea.</li>
+<li>En mentioned_refs el producto se lista solo en las escenas de la solución.</li>
+<li>Cada escena es una línea de la letra, o dos líneas cortas que son la misma imagen. No se salta una línea con acción nueva. No se mete una estrofa entera en una escena. Las líneas tempranas van a las partes tempranas. Nunca se repite una línea en una parte posterior.</li>
+<li>Cada resumen empieza con la letra exacta entre comillas: <span class="en">While the song plays "letra exacta"</span>, y luego una acción física. No se parafrasea ni se inventa una línea. El sistema cambia “While the song plays” por “While @Audio1 plays”.</li>
+<li>El array de diálogo queda vacío. No hay narrador ni voz generada.</li>
+<li>La canción ya suena en el frame uno. No se abre con title card, logo sting ni intro muda. Se ignoran las reglas de línea hablada y de [NO BGM].</li>
+<li>Las bocas siguen cerradas, salvo una o dos veces en un hook o una línea de marca: se escribe “sings along” y el lead mouth esa cita exacta, donde ya está, o a un micrófono solo si esa línea es una performance. No en cada línea.</li>
+<li>Una letra calma sigue siendo un plano dramático. Cambia lugar, acción y cámara en cada escena. El problema tiene clima, movimiento y stakes. La solución tiene otro lugar y una acción clara con el producto.</li>
+<li>La mayoría de escenas duran 2 o 3 segundos, más solo si esa línea de la letra es más larga. Los segundos de cada parte tienen que sumar la duración de esa parte de la canción.</li>
+</ul>
+<p>Apertura del prompt de video, primera parte:</p>
+<blockquote>[N] seconds. [estilo]. Frame one is already inside the song. @Audio1 is the only sound and it is playing at 00:00. No title card, no logo sting, no black frame, no silence, and no intro before the song.</blockquote>
+<p>Partes siguientes:</p>
+<blockquote>This video is the next [N] seconds, the slice that belongs to this part. Do not regenerate the previous 5 seconds. The video reference is that ending, picture and music, only so the cut is not abrupt. @Audio1 is this slice and plays from 00:00 of this video. No title card, no logo sting, no black frame, and no new intro.</blockquote>
+<p>En todas:</p>
+<blockquote>Each scene shows the lyric quoted in it, while @Audio1 is singing that line. Do not show a different event during that line. Do not generate a speaking voice, a singing voice, or any other music. @Audio1 is the only audio. Mouths stay closed unless a scene says the character sings along, and then that mouth matches the quoted lyric already in @Audio1. The attached product stays out of frame until a scene already shows it as the solution. Do not add it to a problem scene.</blockquote>
+<p>Si la escena dice sings along: <span class="en">That mouth matches the lyric already playing in @Audio1. Do not create a voice.</span> Cierre: <span class="en">The only soundtrack is @Audio1, from the first frame to the last.</span></p>
+
+<h2>7. Candado de caras y referencias</h2>
+<p>Personaje:</p>
+<blockquote>@ImageN is [nombre], [rol]. This face stays on this tag. Do not give it to anyone else.</blockquote>
+<p>Lugar u otro: <span class="en">@ImageN is [nombre], a location</span> (o el kind que sea). El conjunto abre con <span class="en">Reference tags stay fixed for the whole film:</span></p>
+<p>Astra: <span class="en">A face stays on the tag named at the start. Do not swap two characters. Each character speaks only their own line.</span></p>
+<p>Un secundario presentado una vez es esa misma persona en toda la película. Si el héroe vuelve con sus amigos, son los amigos ya presentados, con los mismos nombres. Un número de referencia de un personaje no pasa luego a significar un lugar.</p>
+<p>Cada línea pertenece a un solo speaker. Nadie copia la frase de otro. Dos personajes no dicen la misma oración.</p>
+
+<h2>8. Retratos, antes del video</h2>
+<p>Un retrato por lead: una pose, de frente, fondo gris claro, ese personaje solo. Nunca un two-shot ni una pelea. El usuario lo aprueba una vez, antes de animar. Luna no confirma looks. Solo principals en cuadro, normalmente 1 a 4. Narrador, voz en off, crowd, b-roll, montage y extras numerados son is_extra y no tienen retrato.</p>
+<p>Sin foto, el prompt del retrato es:</p>
+<blockquote>[estilo] portrait of [apariencia corta]. [oficio del estilo]. One character, plain gray background.</blockquote>
+<ul>
+<li>Claymation: <span class="en">Hand-sculpted stop-motion clay puppet. Lumpy handmade face, fingerprints, tool marks, matte clay. Not smooth skin with a clay texture on top.</span></li>
+<li>Realista: <span class="en">Real person in a real photograph, looking straight at the camera. Real skin, real hair, real clothes, real proportions. Not illustrated, not 3D, not clay, and not a cartoon.</span></li>
+<li>Pixar: <span class="en">Original 3D face. Use a specific nose, brow, and jaw from the description, with uneven features. Not a generic big-eyed hero.</span></li>
+</ul>
+<p>Con foto de Setup, el look es solo convertir esa foto al estilo. No se inventa pelo, piel, ropa ni especie.</p>
+<ul>
+<li>Claymation: <span class="en">Same person as the photo, rebuilt as a hand-sculpted clay puppet. Fingerprints, tool marks, matte clay. Not smooth skin with a clay texture.</span></li>
+<li>Realista: <span class="en">Same person as the photo, kept in this style. Real skin, real hair, real clothes. Not illustrated, not 3D, and not clay.</span></li>
+<li>Pixar: <span class="en">Same person as the photo. Keep their real features. Do not replace the face with a generic hero.</span></li>
+</ul>
+<p>Si el usuario pide un cambio, se usa la primera frase de su nota, recortada a 120 caracteres, y se mantiene un solo personaje sobre fondo gris.</p>
+<p>Mujer humana sin foto: persona nueva en cada corto. Nombre corto en inglés, cara, edad, pelo y tono de piel al azar. Nunca Maya. Nunca dark skin por defecto. Vale fair, olive, tan, light brown, warm brown y deep brown, y cambia de corto a corto. La description es solo apariencia: especie, color, ropa. Sin plot ni otros personajes. Nunca un nombre en español del tipo “Hombre de 40 años”.</p>
+<p>El prompt de ancla de voz (si se usa) hace que @Image1 mire a cámara y diga “Hi, my name is [nombre], nice to meet you!”, con lipsync realista, voz distinta, fondo plano y [NO BGM]. En el video de la historia, en cambio, no se mira al lente salvo cuarta pared.</p>
+<p>Lugar, si se genera placa: vista wide a tres cuartos, unos tres cuartos de la habitación o la calle, nunca un frontal plano ni una esquina cerrada. Mismas paredes, muebles y layout. Luz neutra, sin fijar día o noche. Sin gente, sin personajes, sin texto. Si hay foto, se reencuadra ese lugar y se mantiene reconocible.</p>
+<p>Restyle de una referencia subida:</p>
+<ul>
+<li>Logo: <span class="en">Keep the logo mark recognizable, clean and on-model. Place it as a physical object or set dressing in-world.</span></li>
+<li>Producto: <span class="en">Match the photo exactly. The product itself and its package, if both are in the photo, keep the same shape, color, print, and material. Do not show only the box. A pouch stays a pouch and a bottle stays a bottle.</span></li>
+<li>Lugar: <span class="en">Keep the architecture and layout recognizable while converting materials, lighting and scale to the project's style.</span></li>
+<li>Siempre: <span class="en">No collage, no extra captions, no watermark.</span></li>
+</ul>
+<p>Luna tiene prohibido llamar a stylize_reference. No genera imagen solo del producto ni first frame de la escena. <code>generate_batch_frame</code> está deprecado.</p>
+
+<h2>9. Lo que Luna debe obedecer al partir el guion</h2>
+<p>Responde en inglés, claro y concreto. No hace chat libre. No pregunta fuera del flujo. No inventa URLs. No dice que el video existe si la herramienta no lo creó. No usa markdown con asteriscos.</p>
+<h3>Película continua</h3>
+<ul>
+<li>El storyboard es un solo filme. El mismo orden causal en español o en inglés. No se fusiona, se salta ni se reordena una causa.</li>
+<li>La escena 1 abre en el primer beat. Cada escena siguiente empieza en el lugar, la distancia, los lados de pantalla y el estado del cuerpo donde terminó la anterior. Un corte es el momento siguiente, no una puesta en escena nueva.</li>
+<li>Si A ve a B y B no ve a A, ese beat escribe la distancia, quién está en cuadro y las miradas. El siguiente beat arranca desde esa distancia.</li>
+<li>No se salta el acercamiento, la carrera, el colapso ni el cargar a alguien.</li>
+<li>El lugar cambia solo cuando la escena muestra el viaje. Un sitio nuevo, un tiempo nuevo o un beat de montage es una escena nueva. No se escribe “CUT to” dentro de un summary.</li>
+<li>El tiempo avanza. Nada ocurre antes de su causa. Un corte de día a noche, o un flashback, solo si la historia lo necesita, y ese plano lo dice. Si no, el siguiente plano es el siguiente momento.</li>
+<li>No se saltan escenas, montages ni end cards que el usuario haya escrito.</li>
+</ul>
+<h3>Una escena, una acción, una cámara</h3>
+<ul>
+<li>Una escena es un plano y una acción. Se puede hablar y moverse en el mismo plano, por ejemplo inclinarse mientras se habla. La siguiente acción o el siguiente ángulo es la siguiente escena.</li>
+<li>Sentarse y mirarse las manos es una escena. Entrar a la otra habitación es otra. El espejo es otra. No se pegan en un párrafo de 9, 10 u 11 segundos.</li>
+<li>Un viaje por varios sitios es una escena por sitio. Un montage de tres lugares son tres escenas.</li>
+<li>Time-lapse nunca va en bullets ni en varios beats dentro de una escena. Cada beat es una oración física completa.</li>
+<li>El campo shots se deja vacío. Un ángulo nuevo es una escena nueva, no un plano escondido.</li>
+<li>Casi todos los planos duran 2 o 3 segundos, incluido un movimiento de cámara. Un plano sin línea, o con una línea corta, es 2 o 3. Se pasa de 3 solo cuando la línea hablada no cabe. No se usan 6, 7 u 8 como duración normal de una sola línea.</li>
+<li>Una conversación en el mismo sitio se parte: unas dos líneas en una escena, el resto en la siguiente, con otro ángulo. Tres líneas es el máximo en una escena. El tiempo es el de esas líneas. No se sostiene después de la última palabra y no se aceleran las líneas para que quepan.</li>
+<li>Un silencio o un personaje solo dura 2 o 3 segundos y tiene una acción física, no una mirada congelada. Si el beat se quedaría en alguien callado mirando más de 2 o 3 segundos, Luna añade una línea corta en la voz de quien está en cuadro.</li>
+<li>Si el usuario ya numeró las escenas, se respetan esos cortes, el orden y los segundos. Si en ese tiempo sobran líneas, se quitan las del medio y se dejan la primera y la última.</li>
+<li>Las escenas de una parte suman como máximo esa parte, nunca más de 30 segundos. No se alarga una escena para llenar la parte. Una parte puede terminar antes. Una parte posterior puede abrir en otro lugar. Se arrastran la ropa, lo que se tiene en la mano y cualquier cambio de cuerpo, salvo que esta escena los cambie.</li>
+</ul>
+<h3>Tres tipos de guion</h3>
+<p><strong>Con relojes</strong> (dos o más rangos tipo 0:00-0:04). Cada rango es una escena, aunque la acción esté en las líneas de abajo hasta el siguiente reloj. Se copia la acción y cada línea, con la cita de VO completa. No se mueve una frase de un VO posterior a una escena anterior. Una nota de sonido sin VO y sin comillas no es línea hablada: el diálogo de esa escena queda vacío. Los segundos son el rango. No se parte la fila, no se cambia su duración, no se tira una línea. O.S. queda fuera de cuadro. VO es Narrator, fuera de cuadro, sin lipsync. La imagen es la acción que la línea describe: si la línea dice que la boca se abre, se abre. Cada línea se dice en una sola escena.</p>
+<p><strong>Storyboard ya ordenado.</strong> Se conserva cada heading, en ese orden, montage y end card incluidos. Se copia cada acción y cada línea, con esas palabras y ese speaker. No se inventa una línea sustituta. Si un heading tiene varios beats o la palabra montage, una escena por beat. Un beat de montage que cambia de cuarto o de hora es un lugar nuevo. Un rango de acto es el conjunto de esas escenas, no la duración de una sola. No se estira una escena a 20 segundos para llenar el acto ni se aplastan varios beats en 2 segundos. El conjunto cabe en la duración pedida. No se añade una parte de más. Cada escena dura lo que dura su línea, o unos 3 o 4 segundos si nadie habla. Si el heading dice cuántos segundos dura esa tarjeta, se respeta.</p>
+<p><strong>Concepto, sin lista de escenas.</strong> Se conserva el orden de causas, cada persona se nombra una vez y se reutiliza ese nombre. Se escribe como un anuncio denso: dos o tres líneas comparten una escena de unos 4 a 6 segundos. Una línea corta es unos 2 segundos. No se da a una línea su propia escena de 6, 7 u 8. Abre en el problema, luego el medio, luego el giro, con suficientes beats cortos para cubrir el runtime. Si hay producto adjunto o nombrado, es la solución y aparece por primera vez en ese giro, no durante el problema. Si no hay producto, el giro es la resolución y también tiene espacio. No se deja un tramo quieto donde no pasa nada.</p>
+
+<h3>Cuerpo, edad, emoción, objetos</h3>
+<ul>
+<li>Misma altura, cuerpo, cara y rasgos en cada plano. El tamaño cambia solo si la historia dice que ese cambio ocurre en ese plano. La ropa puede cambiar. Sigue siendo la misma persona, no un segundo cuerpo.</li>
+<li>Tiny, baby o young se queda así hasta la escena que muestra el crecimiento. Misma escala frente a sillas, mesas y puertas.</li>
+<li>Se conserva quién está adelante, atrás, a la izquierda y a la derecha hasta que la acción los mueva.</li>
+<li>Si A le habla a B, A mira a B, no al lente, salvo cuarta pared.</li>
+<li>Emoción en cara, ojos, orejas, cola y cuerpo. Nada de personajes rígidos.</li>
+<li>Si hay glow, luces u ojos brillantes detrás, el cuerpo de enfrente los tapa. Nada de brillo a través del pelo o la piel.</li>
+<li>Si agarran una puerta o cubiertos, los dedos tocan el objeto. No flota.</li>
+<li>Los objetos funcionan como en el mundo. Los discos se deslizan en la manga de la barra y el collar los traba. La cinta de la caminadora se mueve bajo los pies y el corredor se queda en el deck. No se inventa un mecanismo.</li>
+<li>Antes de una mirada, se dice dónde está la cámara respecto al objetivo. No se dan dos direcciones de cara que compiten. Si miran algo que no es el lente: eyes NOT on camera. En un close-up emocional: gaze must not be directed at lens unless explicitly stated. Se dice hacia dónde mira una pantalla, por ejemplo el monitor de cara al personaje y el dorso hacia el lente.</li>
+<li>Cada personaje que habla tiene una voz distinta en voice_notes. Un principal que nunca habla sigue siendo lead, no extra, para tener un retrato consistente.</li>
+<li>character_names: solo los principals de esa escena. extra_names: animales o gente de fondo. El sistema escribe “Only Luna and Milo participate” o “Only the dogs, cats and Luna participate”.</li>
+<li>Física dentro de la acción, no como un párrafo de reglas en cada escena. Gravedad, sólidos que no se atraviesan, puertas que se abren por aire vacío. Si alguien está acorralado en un rincón, la siguiente escena sigue en ese rincón. En 16:9 el cuadro ancho es un solo espacio: no se usa el ancho para duplicar a nadie ni para invertir el layout.</li>
+<li>El prompt de video va 100% en inglés, salvo las comillas del diálogo si el guion está en otro idioma. Nombres cortos en inglés.</li>
+<li>Cada SCENE cierra con [NO BGM], en las instrucciones de Luna. El prompt que arma el sistema, en una historia, cierra el clip entero con “No background music.” y no repite [NO BGM] en cada escena.</li>
+<li>Súper breve. Nada de “cinematic masterpiece”. No se repite el párrafo de física en cada SCENE.</li>
+<li>Over-the-shoulder es hombro de A y cara de B, A distinto de B. Con un solo personaje no hay OTS ni two-shot. Nunca un segundo cuerpo del mismo personaje.</li>
+</ul>
+
+<h3>Frase que sigue en el planner</h3>
+<div class="note">
+El prompt de video ya no obliga a hablar en el primer instante. El planner, en cambio, todavía tiene esta línea: <span class="en">Put the hook spoken line in scene 1 so audio starts at 0s.</span> También sigue la regla de no dejar a nadie callado, solo mirando, más de 2 o 3 segundos, y de añadir una línea corta si el beat se quedaría así. La regla 5 del system prompt dice lo mismo: dentro de un plano, nadie se queda callado ni mirándose sin que pase nada por más de 2 o 3 segundos.
+</div>
+
+<h2>10. Lo que Astra puede cambiar y lo que no</h2>
+<p>Astra reescribe el prompt de Seedance y devuelve solo el prompt. No añade un ensayo de física ni explica los tags.</p>
+<ul>
+<li>Conserva cada heading SCENE, su duración, cada @Video y @Image, y cada línea entre comillas. No renombra un tag ni añade uno. @Video se queda @Video. @Image se queda @Image.</li>
+<li>Si el borrador tiene @Audio1, lo conserva. Es el trozo de canción de esta parte y suena desde el primer frame. Conserva cada “While @Audio1 plays” con la letra entre comillas y la acción. No tira una letra ni la mueve de escena. No añade @Audio2.</li>
+<li>No regenera los 5 segundos anteriores. No añade intro muda, title card ni diálogo hablado cuando el borrador no lo tiene. Si una escena dice que alguien canta o mouth una letra, lo conserva: esa boca coincide solo con @Audio1. No añade una segunda voz ni cierra esa boca.</li>
+<li>Cada escena es una acción y un movimiento de cámara. Si una escena recorre muchos sitios, no los fusiona. Deja los cortes.</li>
+<li>No añade el producto ni el logo a una escena que no los muestra. Si una escena dice que el producto, el empaque o la caja están ausentes, quita de esa escena todo tag de producto y de logo. No sustituye la acción escrita por alguien usando el producto. Las escenas de problema siguen sin producto.</li>
+<li>Cuando el producto está en pantalla: <span class="en">match the photo exactly: the product itself and its package, same shape, color, print, and material. Do not show only the box.</span> Conserva la cámara y el lugar ya escritos.</li>
+<li>Si el borrador muestra el producto o una end card, conserva esas escenas y el tag de la imagen dentro de la acción. No convierte el tag en una nota de estilo ni lo tira porque la parte anterior dejó el producto fuera.</li>
+<li>Antes de una mirada, dice la posición de la cámara respecto al objetivo. No deja dos direcciones de cara en competencia. Si los ojos no están en el lente, dice eyes NOT on camera. En un close-up emocional conserva la frase de gaze.</li>
+<li>Si hay parte anterior: este clip es el siguiente tramo, no una repetición del final anterior. El video de los últimos 5 segundos es referencia de imagen: ropa, manos y posición del cuerpo. No copia su audio. No repite, no hace lipsync ni parafrasea ninguna línea de ese fragmento. Si el borrador lista líneas ya dichas, conserva esa lista. Esta parte puede abrir en un lugar nuevo.</li>
+</ul>
+<p>La reescritura se tira y se usa el borrador si falta SCENE 1, si las citas no coinciden una a una, si falta o sobra un tag @Video o @Image, si se pierde “last 5 seconds”, “do not say them again”, @Audio1 o “While @Audio1 plays” o “sings along”, o si aparece @Audio2.</p>
+
+<h2>11. Continuidad que el sistema escribe solo</h2>
+<p>En el primer plano de cada escena, si el texto aún no lo dice, se pueden añadir candados:</p>
+<ul>
+<li><span class="en">[quién] has the [objeto] in hand from the first frame.</span></li>
+<li><span class="en">[quién] holds the [objeto] in the same hand.</span></li>
+<li><span class="en">The [objeto] sits on the [sitio].</span></li>
+<li><span class="en">The [nombres] remain in the background.</span> o <span class="en">is already in place from the first frame.</span></li>
+<li><span class="en">[nombres] continue from their last positions.</span></li>
+<li><span class="en">[nombre] walks back in on camera first.</span></li>
+<li><span class="en">[nombres] are already in the room from the first frame.</span></li>
+<li><span class="en">[A] on frame-left, [B] on frame-right.</span></li>
+<li><span class="en">[aquí] looks [dirección] toward [allá].</span></li>
+<li><span class="en">[quién] looks straight at [objetivo].</span></li>
+<li><span class="en">[hablantes] speak after appearing on screen.</span></li>
+</ul>
+<p>Esos candados solo se calculan si el lugar y la hora siguen siendo los mismos. Objetos que el sistema recuerda de una escena a otra: taza, vaso, botella, lata, bebida, cuaderno, libro, laptop, teléfono, tablet, mochila, maletín, bolso, paraguas, llaves, bolígrafo, folder, caja, plato, flores, pelota, micrófono, control remoto, y los que el archivo lista junto a esos.</p>
+<p>El rol que se pega al tag son las primeras seis palabras de la descripción, más una nota de ropa. Se les quita “pixar”, “claymation” o “photorealistic style”.</p>
+
+<h3>Física que se añade si el texto nombra la máquina</h3>
+<ul>
+<li>Caminadora: <span class="en">Facing the console, running forward while the belt slides backward under the feet.</span></li>
+<li>Bici: <span class="en">Sit on the saddle facing the handlebars. Pedal forward so cranks and wheels turn the right way.</span></li>
+<li>Coche: <span class="en">Sit facing the windshield with hands on the wheel. The vehicle moves the direction it is pointing.</span></li>
+<li>Escalera mecánica: <span class="en">Stand facing the travel direction. Steps move under the feet the same way a real escalator does.</span></li>
+<li>Escaleras, si caminan o suben: <span class="en">Feet plant on each step in the travel direction.</span></li>
+<li>Verter: <span class="en">Liquid leaves the opening and falls downward with gravity.</span></li>
+<li>Nadar: <span class="en">The body is in the water. Arms and legs stroke forward in the travel direction.</span></li>
+</ul>
+
+<h3>Cierre de física, solo en el camino de respaldo</h3>
+<p>Si el prompt no pasa por el armado escena por escena, el sistema puede añadir al final:</p>
+<blockquote>Obey real-world physics: gravity pulls down, weight stays on contact surfaces, two solids cannot occupy the same space, no clipping through walls, doors, furniture, vehicles, or other bodies, no mirrored or reversed motion unless the script names a reflection. Each character is one body at a time. A clothing change is still that same person, not a second body. Keep who is in front, behind, left, and right until the action moves them. Time moves forward. Stay in the same place until the scene changes location. Never invent extra copies of anyone. Foreground bodies occlude background glow; no shine through hair or skin. Speakers look at who they address, not the lens, unless they break the fourth wall. Same body scale versus chairs, tables, and doors across cuts. Hands keep contact with held props. On-screen dialogue uses that character's realistic lipsync. Narrator lines are off-screen voice-over only. No character lipsyncs them. During a narrator line, show the action those words describe. A mouth stays closed only when that line is not about the mouth. Props, background people, and set pieces persist across cuts: nothing appears or vanishes unless the action shows it. Characters never teleport or swap sides between shots. Dialogue starts early, but never before its speaker is on screen. Each line stays inside its own SCENE. No repeated lines. Do not say a line again in the next scene.</blockquote>
+<p>El camino normal del estudio no pega ese párrafo. Lo que sí pega en cada escena es lo de las secciones 3, 4 y 11.</p>
+
+<h2>12. Voz de referencia y clips anteriores</h2>
+<ul>
+<li>Narrador como video: <span class="en">@VideoN is the narrator's voice only: an off-screen voice-over, never shown, with no lipsync; use its voice, none of its images.</span></li>
+<li>Clip anterior completo, si el kind es previous: <span class="en">@VideoN is the previous generation in full. Match the people and their voices from it. Do not replay it. This part starts after that video.</span></li>
+<li>Cualquier otro video de personaje: <span class="en">@VideoN is the previous clip; match its voices and look.</span></li>
+<li>El sistema tagea cada clip por las voces de los leads que hablan ahí. En la siguiente tanda sube como máximo un @Video1: el clip anterior donde estén las voces de quienes participan. No adjunta varios videos ni clips de gente que no habla en la escena nueva.</li>
+<li>Seedance 2.5 reference-to-video. Los tags se mencionan en la escena donde aparecen, no en un preámbulo. Luna escribe nombres. El sistema los sustituye por @ImageN.</li>
+</ul>
+
+<h2>13. Lugar en el prompt</h2>
+<ul>
+<li>Si el lugar es nuevo y hay foto: <span class="en">Location: @ImageN, [lugar].</span> Si no hay foto: <span class="en">Location: [lugar].</span></li>
+<li>Si sigue el mismo lugar: <span class="en">Still in @ImageN.</span> o <span class="en">Still in [lugar].</span></li>
+<li>En la escena, si hay tag de lugar: <span class="en">The place is @ImageN.</span></li>
+<li>Una oración que solo repite el tag del lugar, sin otro @Image o @Video, se borra.</li>
+<li>Un nombre de personaje que coincide con una palabra del lugar, como “Gym” dentro de “home gym”, solo se sustituye cuando va en mayúscula.</li>
+</ul>
+
+<h2>14. Producción, después de aprobar</h2>
+<ul>
+<li>No se reescribe ni se vuelve a extraer el storyboard.</li>
+<li>Si el total es 30 segundos o menos, una sola tanda con todas las escenas. 60 segundos son dos tandas de 30. 90 son tres. Nunca se repite una escena en dos clips.</li>
+<li>Cada clip dura entre 4 y 30 segundos. Si el corto entero cabe en 30, esa tanda usa la duración completa. Si no, se empaquetan escenas cortas de 2 o 3 segundos. Las líneas habladas se cubren enteras.</li>
+<li>No se genera first frame. No se pregunta. No se charla.</li>
+<li>El video_prompt que Luna podría escribir, si llegara a planear tandas, debe estar en inglés, empezar con el estilo, luego SCENE 1 (Xs), cámara en inglés, la línea breve de quién participa, la acción, CUT entre escenas, una acción por escena, física y anti-clon una sola vez al final, diálogo una vez, sin first frame y sin soundtrack. En la práctica el sistema reconstruye el prompt con <code>simpleScenePrompt</code> y no usa ese texto de la herramienta como versión final.</li>
+</ul>
+
+<h2>15. Reglas que ya no están</h2>
+<ul>
+<li>Ya no se obliga a que el diálogo o el voiceover empiece en el segundo 0, ni a que la escena 1 abra con la primera línea hablada sin intro muda. El prompt de video ya no dice “The line starts in the first second” ni “Do not open or close on a silent look” ni “No shot stays quiet for more than 2 seconds”. Astra ya no pide que la línea empiece en el primer segundo ni prohíbe una mirada en silencio antes o después de la línea.</li>
+<li>Ya no existe la prohibición de end card. No se dice “Do not add an end card, a pack shot, a logo sting, a freeze, or a beauty frame” ni “Do not turn the product toward the lens”. Si el usuario escribió una end card, se conserva. En una canción sí sigue prohibido abrir con title card o logo sting, porque la música entra en el frame uno. Eso es otra regla.</li>
+<li>No se estira una escena para llenar el bloque de 30 segundos.</li>
+</ul>
+
+<h2>16. Dónde vive cada regla</h2>
+<table>
+<tr><th>Pieza</th><th>Archivo</th></tr>
+<tr><td>System prompt, plan, canción, herramientas</td><td>lib/agent.ts</td></tr>
+<tr><td>Prompt de cada parte, retratos, producto en escena, cámara, diálogo</td><td>lib/style.ts</td></tr>
+<tr><td>Reescritura de Astra</td><td>lib/astra-prompt.ts</td></tr>
+<tr><td>Cuándo se adjunta producto, logo y lugar</td><td>lib/refs.ts</td></tr>
+<tr><td>Nombre, página y video de uso</td><td>lib/product-facts.ts</td></tr>
+<tr><td>Partir una escena en planos de unos 2 segundos</td><td>lib/shots.ts</td></tr>
+<tr><td>Candados de posición, manos y lados</td><td>lib/continuity.ts</td></tr>
+<tr><td>Empaquetar partes de máximo 30 segundos</td><td>lib/timing.ts</td></tr>
+<tr><td>Cola de 5 segundos y reconstrucción del prompt</td><td>lib/pipeline.ts</td></tr>
+</table>
+</body>
+</html>

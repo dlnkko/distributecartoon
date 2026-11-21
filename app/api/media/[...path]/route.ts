@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { fileByteResponse } from "@/lib/byte-range";
 
 export const runtime = "nodejs";
 
@@ -16,7 +16,7 @@ const MIME: Record<string, string> = {
   ".wav": "audio/wav",
 };
 
-export async function GET(_request: Request, context: { params: Promise<{ path: string[] }> }) {
+export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path: parts } = await context.params;
   if (!parts?.length) return NextResponse.json({ error: "Missing file" }, { status: 400 });
   const root = path.resolve(process.cwd(), "public", "generated");
@@ -27,13 +27,6 @@ export async function GET(_request: Request, context: { params: Promise<{ path: 
   if (!existsSync(target) || !statSync(target).isFile()) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
-  const data = await readFile(target);
   const ext = path.extname(target).toLowerCase();
-  return new Response(data, {
-    headers: {
-      "Content-Type": MIME[ext] || "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "Content-Disposition": "inline",
-    },
-  });
+  return fileByteResponse(request, target, MIME[ext] || "application/octet-stream", "public, max-age=31536000, immutable");
 }

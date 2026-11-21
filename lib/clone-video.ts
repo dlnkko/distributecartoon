@@ -6,7 +6,7 @@ import ffmpegPath from "ffmpeg-static";
 import { getSecrets } from "./config";
 import { clampTotalDuration } from "./ids";
 import { sonnetText } from "./sonnet";
-import type { DialogueLanguage } from "./types";
+import { dialogueLanguageInfo, type DialogueLanguage } from "./types";
 
 const GEMINI_MODEL = "gemini-3.8-flash";
 const SOURCE_MAX_SECONDS = 600;
@@ -141,7 +141,7 @@ export async function adaptCloneStory(input: {
   language: DialogueLanguage;
 }) {
   const seconds = clampTotalDuration(input.seconds, 30);
-  const language = input.language === "spanish" ? "Spanish" : "English";
+  const language = dialogueLanguageInfo(input.language).label;
   const system = [
     "You adapt an existing film. Keep its shape: the same kind of conflict, the same relationships, the same person who offers the remedy, and a change after that remedy is used. Do not invent a different plot.",
     "The pain point is why the person fails at what this story needs them to do. Replace the source's cause with this pain, so this product can actually turn it. Do not keep a cause this product does not solve. Do not turn the pain into a new story. If no pain point is given, keep the source's cause.",

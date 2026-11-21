@@ -2,14 +2,15 @@ import { humanKinName, humanKinPhrase, speciesAbout } from "./cast-roster";
 import { characterRole, charactersPresent, continuityPass } from "./continuity";
 import { slugify } from "./ids";
 import { samePlace } from "./places";
-import { productFacts, productUseHint, productUsePhysics } from "./product-facts";
+import { appOnIphoneLine, productFacts, productIsApp, productUseHint, productUsePhysics } from "./product-facts";
 import { actionWithoutSpeech, isUnseenVoice, partNeedsPackshot, productKeptOut, promptReadyReferences, sceneRequiresAsset, scriptCallsForReference } from "./refs";
-import type { Batch, Character, DialogueLine, Project, ReferenceAsset, Scene, VisualStyle } from "./types";
-import { sameCameraPerspective } from "./shots";
+import { dialogueLanguageInfo, type Batch, type Character, type DialogueLine, type Project, type ReferenceAsset, type Scene, type VisualStyle } from "./types";
+import { coverageShots, sameCameraPerspective } from "./shots";
 import { actionGesture, carriedProductSentence, clothesCarryIndexes, clothesShouldChange, continuityLine, poseCarryIndex, previousSeenCard, productCarryIndexes } from "./seen-continuity";
 import { realisticProseCast } from "./realistic-prose";
 import { dropSpeechFragments } from "./speech-echo";
-import { linesThatFit, sceneSpeechFloor } from "./timing";
+import { lyricForWindow } from "./song";
+import { linesThatFit, sceneSpeechFloor, spokenUnitCount } from "./timing";
 
 export type PromptRef = {
   url: string;
@@ -381,6 +382,15 @@ const CAMERA_VARIETY = [
   "Tracking shot, full shot",
   "Handheld, medium shot",
   "Eye level, wide shot",
+  "Over the shoulder, medium close-up",
+  "Dutch angle, medium shot",
+  "Low angle, medium shot",
+  "High angle, medium close-up",
+  "Eye level, extreme close-up",
+  "Handheld, close-up",
+  "Tracking shot, medium shot",
+  "Eye level, full shot",
+  "Insert, close-up",
 ];
 
 function firstMatch(source: string, pairs: Array<[RegExp, string]>) {
@@ -745,12 +755,15 @@ export function narratorVoicePrompt(project: Project) {
   ].join("\n");
 }
 
-function spokenLineCue(project: Project, scene: Scene | undefined, speakerRaw: string, text: string) {
+function spokenLineCue(project: Project, scene: Scene | undefined, speakerRaw: string, text: string, voiceover = false) {
   const speaker = speakerLabel(project, speakerRaw);
   const line = text.replace(/^["']+|["']+$/g, "").trim();
   if (!speaker || !line) return "";
-  if (isVoiceoverSpeaker(project, speakerRaw) || isVoiceoverSpeaker(project, speaker)) {
-    return `Off-screen narrator voice-over, no lipsync: "${line}"`;
+  if (voiceover && !isVoiceoverSpeaker(project, speakerRaw) && !isVoiceoverSpeaker(project, speaker)) {
+    return `${speaker} voice-over, mouth closed, no lipsync: "${line}"`;
+  }
+  if (voiceover || isVoiceoverSpeaker(project, speakerRaw) || isVoiceoverSpeaker(project, speaker)) {
+    return `Voice-over, mouth closed, no lipsync: "${line}"`;
   }
   const onScreen = sceneOnScreenNames(scene, project).some((name) => {
     const label = speakerLabel(project, name);
@@ -800,7 +813,7 @@ function attributeDialogueInPrompt(prompt: string, project: Project, sceneIndexe
       if (!speaker || !text) continue;
       const quote = `"${text}"`;
       if (new RegExp(`(?:says|lipsyncs|voiceover|no lipsync):\\s*${escapeRegExp(quote)}`, "i").test(next)) continue;
-      if (next.includes(quote)) next = next.replace(quote, spokenLineCue(project, scene, line.speaker || "", text));
+      if (next.includes(quote)) next = next.replace(quote, spokenLineCue(project, scene, line.speaker || "", text, Boolean(line.voiceover)));
     }
   }
   return collapseRepeatedSays(next).replace(/\s{2,}/g, " ").trim();
@@ -868,6 +881,7 @@ function scenePropCues(project: Project, sceneIndex: number) {
   return promptReadyReferences(project, [sceneIndex], true).filter((item) => {
     if (item.kind === "location") return Boolean(scene?.location && samePlace(item.label, scene.location));
     if (item.kind !== "product" && item.kind !== "logo") return false;
+    if (item.kind === "product" && project.productShownKey) return (project.productShownIndexes || []).includes(sceneIndex);
     if (item.kind === "product" && ((project.productShownIndexes || []).includes(sceneIndex) || partNeedsPackshot(project, "product", item.label, blob))) {
       return true;
     }
@@ -932,9 +946,10 @@ function statesProductPlacement(text: string) {
   );
 }
 
-function productPlacementLine(action: string, label: string) {
-  const blob = action.toLowerCase();
+function productPlacementLine(action: string, label: string, app = false) {
   const name = label.trim() || "The attached product";
+  if (app) return `${name} is on an iPhone screen in this shot. The phone is in the frame and the uploaded screens are the picture on that display.`;
+  const blob = action.toLowerCase();
   if (/\b(first time|unbox|looking at the product|looks at the product|notices the product)\b/.test(blob)) {
     return `${name} is seen for the first time here, not worn and not already on the character.`;
   }
@@ -970,7 +985,7 @@ export function stampProductPlacement(project: Project) {
     const blob = `${scene.summary} ${scene.title}`;
     if (statesProductPlacement(blob)) continue;
     const label = productPromptName(project, products[0].label, products[0].notes || "");
-    const sentence = productPlacementLine(blob, label);
+    const sentence = productPlacementLine(blob, label, productIsApp(project, products[0].label));
     scene.summary = `${scene.summary.replace(/[. ]+$/, "").trim()}. ${sentence}`.replace(/\s{2,}/g, " ").trim();
   }
   return project;
@@ -983,6 +998,10 @@ function withOnScreenProps(action: string, project: Project, sceneIndex: number)
     const needle = asset.kind === "product" ? productPromptName(project, label, asset.notes || "") : label;
     if (!needle) continue;
     if (asset.kind === "product") {
+      if (asset.isApp) {
+        if (!/iPhone screen/i.test(next)) next += ` ${appOnIphoneLine(needle)}`;
+        continue;
+      }
       if (statesProductPlacement(next)) continue;
       next += ` ${productPlacementLine(next, needle)}`;
       continue;
@@ -1138,8 +1157,9 @@ function ensurePropTagsInScenes(
       if (!match) continue;
       if (new RegExp(`${escapeRegExp(tag)}\\b`, "i").test(sceneText)) continue;
       if (item.kind === "product") {
-        if (statesProductPlacement(sceneText)) continue;
-        sceneText = `${sceneText.replace(/[. ]+$/, "")}. ${productPlacementLine(sceneText, tag)}`;
+        const app = productIsApp(project, item.name);
+        if (statesProductPlacement(sceneText) && !app) continue;
+        sceneText = `${sceneText.replace(/[. ]+$/, "")}. ${productPlacementLine(sceneText, tag, app)}`;
         continue;
       }
       sceneText = `${sceneText.replace(/[. ]+$/, "")}. ${tag}.`;
@@ -1239,16 +1259,16 @@ function buildTags(project: Project, images: PromptRef[], videos: PromptRef[]) {
     else if (item.kind === "video" && item.notes === "speaker" && item.name.trim()) {
       people.set(key, tag);
       refs.push(
-        `${tag} is ${item.name.trim()} speaking, at most 4 seconds. Match this face and this voice. Clothes follow this part. Do not replay the action in this clip.`,
+        `${tag} is ${item.name.trim()}. Match this face and this voice exactly. Same age, hair, skin, and features as before. Clothes follow this part. Do not replay the action in this clip.`,
       );
     }
     else if (item.kind === "video")
       refs.push(
         project.song
-          ? `${tag} is the last 5 seconds, picture and music. The picture continues from that frame.`
+          ? `${tag} is the last 5 seconds of picture. The picture continues from that frame. The soundtrack is @Audio1.`
           : realisticProseCast(project) || project.style === "pixar" || project.style === "claymation"
-            ? `${tag} is a short cut of the previous part. It keeps every person who speaks, their voice, their clothes, the place, and where they stand. Match each of them. Do not replay a gesture that already finished. Play the action written in this part. The new lines are the only words.`
-            : `${tag} is the last 5 seconds, picture only. Match clothes, faces, and where everyone is after that moment. Do not replay a gesture that already finished. Play the action written in this part. The new lines are the only words.`,
+            ? `${tag} is a short cut of the previous part. It keeps every person who speaks, their face, their voice, their clothes, the place, and where they stand. Match each of them exactly. Do not invent a new face for a returning person. Do not replay a gesture that already finished. Play the action written in this part. The new lines are the only words.`
+            : `${tag} is the last 5 seconds, picture only. Match clothes, faces, and where everyone is after that moment. A returning person keeps that exact face. Do not replay a gesture that already finished. Play the action written in this part. The new lines are the only words.`,
       );
     else refs.push(`${tag} is the previous clip; match its voices and look`);
   });
@@ -1262,7 +1282,8 @@ function buildTags(project: Project, images: PromptRef[], videos: PromptRef[]) {
     }
     if (item.kind === "product") {
       const called = productPromptName(project, name, item.notes || "");
-      refs.push(`${tag} is ${called}.`);
+      const screen = productIsApp(project, name) ? ` ${appOnIphoneLine(called)}` : "";
+      refs.push(`${tag} is ${called}.${screen}`.replace(/\s{2,}/g, " ").trim());
     } else if (item.kind === "logo") refs.push(`${tag} is the ${name} logo`);
     else refs.push(`${tag} is ${name}`);
     const called = item.kind === "product" ? productPromptName(project, name, item.notes || "") : "";
@@ -1580,16 +1601,17 @@ function secondsLabel(value: number) {
 }
 
 function spokenLanguage(project: Project) {
-  if (project.dialogueLanguage === "spanish") return { label: "SPANISH", speech: "natural Latin American Spanish" };
-  return { label: "ENGLISH", speech: "American English" };
+  const info = dialogueLanguageInfo(project.dialogueLanguage);
+  return { label: info.label.toUpperCase(), speech: info.speech, name: info.label };
 }
 
 function dialogueLanguageLine(project: Project) {
-  return `The dialogues are in ${project.dialogueLanguage === "spanish" ? "Spanish" : "English"}.`;
+  const name = dialogueLanguageInfo(project.dialogueLanguage).label;
+  return `The dialogues are in ${name}. Speak only the quoted lines in ${name}. Action, camera, and descriptions stay in English.`;
 }
 
 function wordsIn(text: string) {
-  return text.split(/\s+/).filter(Boolean).length;
+  return spokenUnitCount(text);
 }
 
 function shotTitle(scene: Scene | undefined, index: number) {
@@ -1701,7 +1723,12 @@ export function directorBriefPrompt(options: CompactPromptOptions) {
       const called = productPromptName(project, name, item.notes || "");
       const use = productUseHint(project, name);
       const seen = productFacts(project, name).seen;
-      assets.push(`${tag} as the product — ${called}. Match the photo exactly every time it appears.${seen ? ` The photo shows: ${seen} If both the product and the package are visible, show both.` : " The product itself and its package, if both are in the photo, keep the same shape, color, print, and material. Do not show only the box."}${use ? ` Use it this way: ${use}` : ""}`);
+      const screen = productIsApp(project, name) ? ` ${appOnIphoneLine(called)}` : "";
+      assets.push(
+        screen
+          ? `${tag} as the product — ${called}.${screen}${use ? ` Use it this way: ${use}` : ""}`
+          : `${tag} as the product — ${called}. Match the photo exactly every time it appears.${seen ? ` The photo shows: ${seen} If both the product and the package are visible, show both.` : " The product itself and its package, if both are in the photo, keep the same shape, color, print, and material. Do not show only the box."}${use ? ` Use it this way: ${use}` : ""}`,
+      );
     } else if (item.kind === "logo") {
       assets.push(`${tag} as the logo — ${name}. Same mark and colours wherever it appears, placed as a physical object in the world.`);
     } else if (name) {
@@ -1998,8 +2025,9 @@ function productSceneLine(project: Project, tag: string, images: PromptRef[]) {
   const image = images[Number(tag.replace("@Image", "")) - 1];
   if (!image || image.kind !== "product") return "";
   const facts = productFacts(project, image.name);
-  const seen = facts.seen ? ` The photo shows: ${facts.seen}` : "";
-  if (!facts.name && !facts.use && !facts.seen) return "";
+  const app = productIsApp(project, image.name);
+  const seen = !app && facts.seen ? ` The photo shows: ${facts.seen}` : "";
+  if (!facts.name && !facts.use && !facts.seen && !app) return "";
   const name = facts.name || "the product in the photo";
   const physics = productUsePhysics(project, image.name);
   return `${tag} is ${name}, matching the photo exactly.${seen} ${physics} Do not invent a different design or a different way to use it.`;
@@ -2187,15 +2215,13 @@ function statesMovement(text: string) {
 
 function visibleLook(project: Project, name: string) {
   const character = project.characters.find((item) => item.name.toLowerCase() === name.trim().toLowerCase());
-  return (character?.description || "")
+  const clean = (character?.description || "")
     .replace(/\b(?:claymation|pixar|stop-motion|photorealistic|live-action)\s+(?:style\s+)?/gi, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 32)
-    .join(" ")
-    .replace(/[.]+$/, "");
+    .trim();
+  const sentences = clean.match(/[^.!?]+[.!?]+/g) || [];
+  const look = (sentences.length ? sentences.slice(0, 2).join(" ") : clean).trim();
+  return look.replace(/[.]+$/, "");
 }
 
 function withoutOldClothes(look: string) {
@@ -2247,7 +2273,10 @@ function proseSpeaker(project: Project, name: string, looks: string, continued: 
 }
 
 function proseProductLine(project: Project) {
-  const asset = (project.references || []).find((item) => item.kind === "product");
+  const asset =
+    (project.references || []).find((item) => item.kind === "product" && item.isApp) ||
+    (project.references || []).find((item) => item.kind === "product");
+  if (asset?.isApp) return `- ${appOnIphoneLine(productPromptName(project, asset.label, asset.notes || ""))}`;
   const note = (asset?.imageNote || asset?.label || "").replace(/\s+/g, " ").trim();
   if (!note) return "";
   const sentence = note.split(/(?<=[.!?])\s+/)[0].slice(0, 160).replace(/[.]+$/, "");
@@ -2278,6 +2307,57 @@ function dialogueSection(lines: string[]) {
   return ["- DIALOGUE:", ...said.map((line) => `  - ${line}`)].join("\n");
 }
 
+function lineMood(text: string) {
+  const line = text || "";
+  if (/\b(?:sorry|forgive|didn't mean|i didn't)\b/i.test(line)) return "soft, guilty, cracking";
+  if (/\b(?:why|how could|left you|what are you)\b|\?/i.test(line) && /\b(?:why|how|left|doing)\b/i.test(line)) {
+    return "hurt, low, pressing";
+  }
+  if (/\b(?:stop|don't|enough|no)\b/i.test(line)) return "sharp, clipped, tense";
+  if (/\b(?:look at|see that|old|stiff|slow)\b/i.test(line) || /!/.test(line)) return "smug, bright, cutting";
+  if (/\b(?:honestly|it's true|i get why|i let)\b/i.test(line)) return "quiet, resigned, honest";
+  if (/\b(?:ugh|ow|ahh)\b/i.test(line)) return "strained, short, physical";
+  if (/\b(?:honey|me, honey|it's me)\b/i.test(line)) return "fragile, warm, breaking";
+  if (/\b(?:excuse me|does .+ still|looking for)\b/i.test(line)) return "polite, careful, hopeful";
+  if (/\b(?:let's|starting|fix|together)\b/i.test(line)) return "steady, earnest, close";
+  return "";
+}
+
+function faceActing(text: string, summary = "") {
+  const blob = `${text} ${summary}`;
+  if (/\b(?:tears?|crying|red-rimmed|trembling smile)\b/i.test(blob)) {
+    return "Eyes fill, lids tremble, a fragile smile breaks and the chin quivers.";
+  }
+  if (/\b(?:shock|mouth falls|stunned|taken aback)\b/i.test(blob)) {
+    return "Mouth falls open for a beat, eyes widen, then guilt lands in the brows.";
+  }
+  if (/\b(?:shame|eyes drop|can't hold|bowed)\b/i.test(blob)) {
+    return "Gaze drops, mouth tightens, a micro-flinch before the words.";
+  }
+  if (/\b(?:glare|jaw set|nostrils|angry|hurt)\b/i.test(blob)) {
+    return "Jaw sets, nostrils flare, a hard swallow before the line.";
+  }
+  if (/\b(?:smug|laugh|grin|gleeful)\b/i.test(blob)) {
+    return "A smug half-smile spreads, eyes bright, a small laugh rides the words.";
+  }
+  if (/\b(?:pain|wincing|bent|cane|ugh)\b/i.test(blob)) {
+    return "A wince crosses the face, breath catches, eyes tighten on the effort.";
+  }
+  if (/\b(?:wet|crumples|shakes (?:his|her) head)\b/i.test(blob)) {
+    return "Eyes go wet, the face crumples, a slow head shake under the line.";
+  }
+  if (/\?/.test(text)) return "Brows lift, eyes search the other face, a held breath before the question.";
+  if (/!/.test(text)) return "A flash in the eyes, mouth sharp for a beat, then the line lands.";
+  return "A small microexpression lands first: eyes, brows, then the mouth forms the words.";
+}
+
+function deliveryCue(project: Project, speaker: string, line: string, summary = "") {
+  const voice = voiceDescription(project, speaker);
+  const mood = lineMood(line) || "natural, clear, lived-in";
+  const face = faceActing(line, summary);
+  return { voice, mood, face };
+}
+
 function sceneSays(
   project: Project,
   scene: Scene | undefined,
@@ -2287,6 +2367,7 @@ function sceneSays(
 ) {
   const onScreen = sceneOnScreenNames(scene, project).map((name) => name.toLowerCase());
   const graphic = graphicScene(scene);
+  const summary = scene?.summary || "";
   const parts: string[] = [];
   for (const entry of lines || scene?.dialogue || []) {
     const text = spokenQuote(entry.line || "");
@@ -2295,29 +2376,42 @@ function sceneSays(
       parts.push(`On-screen text: "${text}"`);
       continue;
     }
-    if (entry.voiceover && !isVoiceoverSpeaker(project, entry.speaker) && !isRemoteVoice(entry.speaker)) {
+    if (entry.voiceover) {
       const name = findSpeakerCharacter(project, entry.speaker)?.name || entry.speaker.trim();
       const who = people.get(name.toLowerCase()) || speakerLabel(project, name);
-      parts.push(`${who}, voice-over, heard as their thought, mouth closed, no lipsync: "${text}"`);
+      const cue = deliveryCue(project, name, text, summary);
+      const named = !isVoiceoverSpeaker(project, entry.speaker) && !isRemoteVoice(entry.speaker);
+      parts.push(
+        named
+          ? `${who} voice-over, mouth closed, no lipsync. The voice is heard. Voice ${cue.voice}, tone ${cue.mood}: "${text}"`
+          : `Voice-over, mouth closed, no lipsync. The voice is heard. Everyone on screen keeps their mouth still. Tone ${cue.mood}: "${text}"`,
+      );
       continue;
     }
     const name = findSpeakerCharacter(project, entry.speaker)?.name || entry.speaker.trim();
     const who = people.get(name.toLowerCase()) || speakerLabel(project, name);
+    const cue = deliveryCue(project, name, text, summary);
     if (project.song) {
-      if (entry.voiceover || isVoiceoverSpeaker(project, entry.speaker)) {
+      if (project.song.performance === "lipsync" && onScreen.includes(name.toLowerCase())) {
+        parts.push(`Dialogue (On-screen Lip-sync) — ${who}, voice ${cue.voice}, tone ${cue.mood}: "${text}"`);
+      } else if (entry.voiceover || isVoiceoverSpeaker(project, entry.speaker)) {
         const voice = narratorTag ? ` ${narratorTag}` : "";
         parts.push(`Voice-over${voice}: "${text}"`);
       } else {
-        parts.push(onScreen.includes(name.toLowerCase()) ? `${who}: "${text}"` : `${who}, voice-over: "${text}"`);
+        parts.push(
+          onScreen.includes(name.toLowerCase())
+            ? `${who}, voice ${cue.voice}, tone ${cue.mood}: "${text}"`
+            : `${who}, voice-over, tone ${cue.mood}: "${text}"`,
+        );
       }
       continue;
     }
-    if (entry.voiceover || speakerIsOffScreen(project, entry.speaker, onScreen)) {
+    if (speakerIsOffScreen(project, entry.speaker, onScreen)) {
       const voice = narratorTag && isVoiceoverSpeaker(project, entry.speaker) ? ` ${narratorTag}` : "";
-      parts.push(`Audio (Off-screen / Intercom Speaker)${voice}: "${text}"`);
+      parts.push(`Audio (Off-screen / Intercom Speaker)${voice}, tone ${cue.mood}: "${text}"`);
       continue;
     }
-    parts.push(`Dialogue (On-screen Lip-sync) — ${who}: "${text}"`);
+    parts.push(`Dialogue (On-screen Lip-sync) — ${who}, voice ${cue.voice}, tone ${cue.mood}: "${text}"`);
   }
   return parts;
 }
@@ -2333,11 +2427,13 @@ function stillMouthLine(names: string[]) {
 function heardBeforeReaction(project: Project, scene: Scene | undefined, slice: DialogueLine[], peopleHere: string[], action: string) {
   if (project.song || !slice.length) return action;
   const onScreen = sceneOnScreenNames(scene, project).map((name) => name.toLowerCase());
-  const remote = slice.some((line) => line.speaker && speakerIsOffScreen(project, line.speaker, onScreen));
+  const heardOnly = (line: DialogueLine) =>
+    Boolean(line.voiceover) || Boolean(line.speaker && speakerIsOffScreen(project, line.speaker, onScreen));
+  const remote = slice.some((line) => heardOnly(line));
   if (!remote) return action;
   const speaking = new Set(
     slice
-      .filter((line) => line.speaker && !speakerIsOffScreen(project, line.speaker, onScreen))
+      .filter((line) => line.speaker && !heardOnly(line))
       .map((line) => (findSpeakerCharacter(project, line.speaker)?.name || line.speaker).trim().toLowerCase()),
   );
   const listeners = peopleHere.filter((name) => !speaking.has(name.toLowerCase()));
@@ -2365,7 +2461,8 @@ function firstStance(visual: string) {
   return `${words.slice(0, 28).join(" ").replace(/[.]+$/, "")}.`;
 }
 
-function productPlacement(tag: string, action: string) {
+function productPlacement(tag: string, action: string, app = false) {
+  if (app) return `${tag} is inside an iPhone screen in this shot. The iPhone is in the frame and the uploaded screen is the picture on that display.`;
   const surface = action.match(
     /\b(?:on|onto)\s+(?:the\s+|her\s+|his\s+|their\s+)?((?:wooden\s+|bedside\s+)?(?:nightstand|table|counter|desk|shelf|dresser|tray|floor|bed))\b/i,
   );
@@ -2376,30 +2473,65 @@ function productPlacement(tag: string, action: string) {
   return `${tag} matches the photo in the place this action names.`;
 }
 
+function lipsyncCue(tags: string[], start: number, end: number) {
+  const from = Math.max(0, Math.round(start));
+  const to = Math.max(from, Math.round(end));
+  const who = [...new Set(tags.filter((tag) => /^@(?:Image|Video)\d+$/i.test(tag)))];
+  if (!who.length) return `The person in frame lip syncs the lyrics of @Audio1 from second ${from} to second ${to}.`;
+  if (who.length === 1) return `${who[0]} lip syncs the lyrics of @Audio1 from second ${from} to second ${to}.`;
+  const step = (to - from) / who.length;
+  return who
+    .map((tag, index) => {
+      const open = Math.round(from + step * index);
+      const close = index === who.length - 1 ? to : Math.round(from + step * (index + 1));
+      const sentence = `${tag} lip syncs the lyrics of @Audio1 from second ${open} to second ${close}.`;
+      return index === 0 ? sentence : `Then ${sentence}`;
+    })
+    .join(" ");
+}
+
+function songAudioDirection(lipsync: boolean, continues: boolean) {
+  const picture = lipsync
+    ? "The person in frame lip syncs the lyrics of @Audio1 for the seconds named in that scene, while doing that action. The mouth follows the song. Each scene is a different situation."
+    : "Each scene shows a new event from its quoted lyric. Nobody sings and nobody mouths the words. Mouths stay closed. The song is the only voice. Each scene is a different situation.";
+  const audio = lipsync
+    ? "Generate @Audio1 as the soundtrack from the first frame. The audio is that file. Do not compose a new track, do not lengthen @Audio1, do not rewrite it, and do not transform it."
+    : "Do not lengthen @Audio1, do not rewrite it, and do not transform it.";
+  return [
+    continues ? "Audio: @Audio1 is this slice from 00:00. The picture continues after the previous frame." : "Audio: @Audio1 plays from the first frame. The song is already playing.",
+    audio,
+    picture,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function simpleScenePrompt(options: CompactPromptOptions) {
   const { project, sceneIndexes } = options;
   const prose = realisticProseCast(project);
   const images = options.images || [];
   const { people, refs, swaps, narratorTag } = buildTags(project, images, options.videos || []);
-  const speakerLines = refs.filter((line) => /speaking, at most 4 seconds/i.test(line));
+  const speakerLines = refs.filter((line) => /Match this face and this voice/i.test(line));
   const tailLine = speakerLines.length
     ? ""
     : refs.find((line) => /last 5 seconds|short cut of the previous part/i.test(line)) || "";
   const previousLine = refs.find((line) => /this part starts after it/i.test(line)) || "";
   const characterVideos = (options.videos || []).some((item) => item.kind === "character");
   const scenes = sceneIndexes.map((index) => sceneByIndex(project, index));
+  const song = Boolean(project.song);
   const speechFloors = scenes.map((scene) =>
-    scene && (scene.dialogue || []).some((line) => line.line?.trim()) ? Math.max(2, Math.round(sceneSpeechFloor(scene))) : 2,
+    song
+      ? Math.min(3, Math.max(2, Math.round(scene?.estimatedSeconds || 3)))
+      : scene && (scene.dialogue || []).some((line) => line.line?.trim())
+        ? Math.max(2, Math.round(sceneSpeechFloor(scene)))
+        : 2,
   );
   const seconds = fittedSeconds(scenes, options.maxSeconds, speechFloors);
   const shots = continuityPass(project);
   const locationTags = images.map((item, index) => (item.kind === "location" ? `@Image${index + 1}` : "")).filter(Boolean);
-  const song = Boolean(project.song);
   const narrated = scenes.some((scene) => (scene?.dialogue || []).some((line) => line.speaker && isVoiceoverSpeaker(project, line.speaker)));
   const continues = Boolean(project.scenes.length && sceneIndexes[0] !== project.scenes[0]?.index);
   const usedCameras: string[] = [];
-  let conversationCamera = "";
-  let conversationPlace = "";
   const saidAlready = new Set<string>();
   const lineKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const positions = new Map<string, string>();
@@ -2409,7 +2541,7 @@ function simpleScenePrompt(options: CompactPromptOptions) {
   const clothesKept = clothesCarryIndexes(project, sceneIndexes, seen);
   const poseAt = poseCarryIndex(project, sceneIndexes, seen);
 
-  const flat = sceneIndexes.map((index, i) => {
+  const flat = sceneIndexes.flatMap((index, i) => {
     const scene = scenes[i];
     const action =
       scene?.summary?.trim() ||
@@ -2419,18 +2551,32 @@ function simpleScenePrompt(options: CompactPromptOptions) {
         .join(" ") ||
       scene?.title ||
       "";
-    return {
+    const names = sceneOnScreenNames(scene, project);
+    const spokenCount = (scene?.dialogue || []).filter(
+      (line) => line.line?.trim() && !line.voiceover && !isVoiceoverSpeaker(project, line.speaker),
+    ).length;
+    const planned = coverageShots({
+      summary: action || scene?.title || "",
+      camera: scene?.camera || "",
+      seconds: seconds[i] || scene?.estimatedSeconds || 3,
+      lines: spokenCount,
+      people: names.length,
+      names,
+      script: project.scriptText || "",
+      song,
+    });
+    return planned.map((shot, shotIndex) => ({
       scene,
       index,
-      shot: { seconds: seconds[i] || scene?.estimatedSeconds || 3, camera: scene?.camera || "", action: action || scene?.title || "" },
-      shotIndex: 0,
-      shotCount: 1,
-    };
+      shot,
+      shotIndex,
+      shotCount: planned.length,
+    }));
   });
   const cutSeconds = fittedSeconds(
     flat.map((item) => ({ estimatedSeconds: item.shot.seconds }) as Scene),
     options.maxSeconds,
-    speechFloors,
+    flat.map((item) => item.shot.seconds),
   );
   const linesByShot: DialogueLine[][] = flat.map(() => []);
   const shotGroups = new Map<number, number[]>();
@@ -2442,10 +2588,8 @@ function simpleScenePrompt(options: CompactPromptOptions) {
   for (const indexes of shotGroups.values()) {
     const scene = flat[indexes[0]]?.scene;
     const room = indexes.reduce((sum, flatIndex) => sum + (cutSeconds[flatIndex] || 0), 0);
-    const lines = linesThatFit(
-      (scene?.dialogue || []).filter((line) => line.speaker && line.line?.trim()),
-      room,
-    );
+    const spokenLines = (scene?.dialogue || []).filter((line) => line.speaker && line.line?.trim());
+    const lines = song ? spokenLines : linesThatFit(spokenLines, room);
     const narrated = lines.filter((line) => line.voiceover || isVoiceoverSpeaker(project, line.speaker));
     const spoken = lines.filter((line) => !narrated.includes(line));
     const take = Math.ceil(spoken.length / Math.max(1, indexes.length));
@@ -2469,7 +2613,30 @@ function simpleScenePrompt(options: CompactPromptOptions) {
       linesByShot[best].push(line);
     }
   }
+  if (song && project.song?.performance === "lipsync") {
+    const first = sceneIndexes[0];
+    let origin = 0;
+    for (const item of project.scenes) {
+      if (item.index === first) break;
+      origin += item.estimatedSeconds || 0;
+    }
+    let cursor = origin;
+    flat.forEach((item, flatIndex) => {
+      const span = cutSeconds[flatIndex] || item.shot.seconds;
+      if (!linesByShot[flatIndex].length) {
+        const line = lyricForWindow(project.song || {}, cursor, cursor + span);
+        const speaker =
+          item.scene?.characterNames?.find((name) => name.trim()) ||
+          project.characters.find((character) => !character.isExtra)?.name ||
+          "";
+        if (line && speaker) linesByShot[flatIndex].push({ speaker, line });
+      }
+      cursor += span;
+    });
+  }
   const spokenInFilm = project.scenes.flatMap((scene) => (scene.dialogue || []).map((line) => line.line || ""));
+  const lipsync = song && project.song?.performance === "lipsync";
+  let sliceClock = 0;
   const blocks = flat.map((item, i) => {
     const { scene, shot, shotIndex, index } = item;
     const sceneTextForMoment = `${scene?.title || ""} ${scene?.location || ""} ${scene?.summary || ""} ${shot.action || ""} ${(scene?.dialogue || []).map((line) => line.line).join(" ")}`;
@@ -2489,33 +2656,39 @@ function simpleScenePrompt(options: CompactPromptOptions) {
       }
     }
     const placeNow = cleanPlace(scene?.location || "");
-    const demanded = /\b(wide shot|extreme wide|insert|close-?up|low angle|high angle|bird'?s eye)\b/i.test(shot.action || "");
-    const talking = peopleHere.length >= 2 && Boolean(placeNow);
-    if (talking && conversationPlace && samePlace(conversationPlace, placeNow) && conversationCamera && !demanded) {
-      camera = conversationCamera;
-    } else if (talking) {
-      const size = camera.match(/wide shot|full shot|medium close-up|medium shot|close-up|insert/i)?.[0] || "medium shot";
-      camera = `Eye level, ${size}`;
-      conversationCamera = camera;
-      conversationPlace = placeNow;
-    } else {
-      if (usedCameras.some((item) => item.toLowerCase() === camera.toLowerCase())) {
-        camera = CAMERA_VARIETY.find((item) => !usedCameras.some((prev) => prev.toLowerCase() === item.toLowerCase())) || camera;
-      }
-      if (/over the shoulder|two-shot/i.test(camera) && peopleHere.length < 2) camera = pickSingleSubjectCamera(usedCameras);
-      conversationCamera = "";
-      conversationPlace = "";
+    const shotSize = (label: string) =>
+      label.match(/\b(extreme wide|wide|full|medium full|medium close-up|medium|extreme close-up|close-up|insert|two-shot|over the shoulder)\b/i)?.[1]?.toLowerCase() ||
+      label.toLowerCase();
+    const previousSize = usedCameras.length ? shotSize(usedCameras[usedCameras.length - 1]) : "";
+    if (
+      usedCameras.some((item) => item.toLowerCase() === camera.toLowerCase()) ||
+      (previousSize && shotSize(camera) === previousSize)
+    ) {
+      camera =
+        CAMERA_VARIETY.find(
+          (item) =>
+            !usedCameras.some((prev) => prev.toLowerCase() === item.toLowerCase()) &&
+            (!previousSize || shotSize(item) !== previousSize) &&
+            (peopleHere.length >= 2 || !/over the shoulder|two-shot/i.test(item)),
+        ) || camera;
     }
+    if (/over the shoulder|two-shot/i.test(camera) && peopleHere.length < 2) camera = pickSingleSubjectCamera(usedCameras);
     const ugc = project.style === "realistic" && sceneIsUgc(scene, shot.action || "");
-    if (ugc) {
-      camera = "Handheld iPhone";
-      conversationCamera = "";
-      conversationPlace = "";
-    }
+    if (ugc) camera = "Handheld iPhone";
     const previousCamera = usedCameras[usedCameras.length - 1] || "";
     usedCameras.push(camera);
+    const spokenHere = (linesByShot[i] || []).find((line) => line.speaker && line.line?.trim() && !line.voiceover);
+    const speakerName = spokenHere
+      ? findSpeakerCharacter(project, spokenHere.speaker)?.name || spokenHere.speaker.trim()
+      : "";
+    const shotAction =
+      shotIndex > 0 && speakerName
+        ? (shot.action || "")
+            .replace("Cut to the person speaking.", `Cut to ${speakerName}.`)
+            .replace("They say this shot's line.", `${speakerName} says this shot's line.`)
+        : shot.action || scene?.summary || scene?.title || "";
     const rawSummary = positiveContinuity(
-      withoutQuotedDialogue(rewriteProductContainers(shot.action || scene?.summary || scene?.title || "", project), scene),
+      withoutQuotedDialogue(rewriteProductContainers(shotAction, project), scene),
     );
     const cards = takeOnScreenCards(rawSummary);
     const summary = hideOpeningOutfit(cards.visual, project);
@@ -2544,9 +2717,12 @@ function simpleScenePrompt(options: CompactPromptOptions) {
     const freshHandle =
       /\b(?:holds?|holding|presses?|pressed|peels?|peeled|applies?|applied|opens?|opened)\b/i.test(sceneText) ||
       /\b(?:on|onto)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:wooden\s+|bedside\s+)?(?:nightstand|table|counter|desk|shelf|dresser|tray)\b/i.test(sceneText);
+    const markedProduct = (project.productShownIndexes || []).includes(index);
     const productHere =
       carriedProduct ||
-      (handlesProduct && ((project.productShownIndexes || []).includes(index) || sceneRequiresAsset("product", sceneText)));
+      (project.productShownKey
+        ? markedProduct
+        : handlesProduct && (markedProduct || sceneRequiresAsset("product", sceneText)));
     const slice = linesByShot[i] || [];
     const visual = actionOnly(
       omitUnneededProduct(
@@ -2578,7 +2754,15 @@ function simpleScenePrompt(options: CompactPromptOptions) {
             ? carriedProductSentence("the product", actionGesture(seen.carryDetail) ? "" : seen.carryDetail)
             : ""
         : "";
-    const placement = stayed || productTags.map((tag) => productPlacement(tag, `${visual} ${sceneText}`)).filter(Boolean).join(" ");
+    const placement =
+      stayed ||
+      productTags
+        .map((tag) => {
+          const image = images[Number(tag.replace("@Image", "")) - 1];
+          return productPlacement(tag, `${visual} ${sceneText}`, image ? productIsApp(project, image.name) : false);
+        })
+        .filter(Boolean)
+        .join(" ");
     const carriedLook = [
       changeClothes ? "" : clothesKept.has(index) ? continuityLine(seen.carryClothes) : "",
       poseAt === index ? continuityLine(seen.carryPose) : "",
@@ -2615,10 +2799,10 @@ function simpleScenePrompt(options: CompactPromptOptions) {
     const here = peopleHere
       .map((name) => {
         const key = name.toLowerCase();
-        const base = positions.get(key)?.replace(/^- /, "") || "";
         const tag = people.get(key) || "";
+        const who = /^@(?:Image|Video)\d+$/i.test(tag) ? tag : name;
         const stance = song && !openingPlace ? "" : stanceClause(visible || cleaned, name, tag, placeNow);
-        return `${base} ${stance}`.replace(/\s{2,}/g, " ").trim();
+        return (stance ? `${who}. ${stance}` : `${who}.`).replace(/\s{2,}/g, " ").trim();
       })
       .filter(Boolean);
     const moving = statesMovement(`${visible} ${summary}`);
@@ -2626,15 +2810,51 @@ function simpleScenePrompt(options: CompactPromptOptions) {
       ? `- ENVIRONMENT: ${placeBit}. ${here.join(" ")}`.replace(/[ \t]{2,}/g, " ").trim()
       : `- CONTINUITY: ${moving ? "This action is the move. Everyone else keeps the declared position." : "Positions stay as declared unless this action moves someone."}`;
     const facts = [stayed, carriedLook].filter(Boolean).join("\n");
-    const spokenLines = [
-      ...(graphicScene(scene) ? [] : sceneSays(project, scene, people, narratorTag, slice)),
-      ...cards.cards.map((card) => `On-screen text: "${spokenQuote(card)}"`).filter((line) => !line.endsWith(': ""')),
-    ];
+    const sliceStart = sliceClock;
+    sliceClock += cutSeconds[i] || 0;
+    const singerTags = lipsync
+      ? (() => {
+          const named = slice
+            .filter((line) => line.speaker && !line.voiceover)
+            .map((line) => {
+              const name = findSpeakerCharacter(project, line.speaker)?.name || line.speaker.trim();
+              return people.get(name.toLowerCase()) || "";
+            })
+            .filter((tag) => /^@(?:Image|Video)\d+$/i.test(tag));
+          if (named.length) return named;
+          return peopleHere.map((name) => people.get(name.toLowerCase()) || "").filter((tag) => /^@(?:Image|Video)\d+$/i.test(tag));
+        })()
+      : [];
+    const spokenLines = lipsync
+      ? []
+      : [
+          ...(graphicScene(scene) ? [] : sceneSays(project, scene, people, narratorTag, slice)),
+          ...cards.cards.map((card) => `On-screen text: "${spokenQuote(card)}"`).filter((line) => !line.endsWith(': ""')),
+        ];
     const shotName = ugc ? "Handheld iPhone" : cameraTitle(camera).replace(/[.]+$/, "");
     const outfit = !changeClothes || /Clothes have changed/i.test(`${visible} ${placement}`) ? "" : outfitChangeLine(seen.outfit);
+    const spokenText = slice.map((line) => line.line || "").filter(Boolean).join(" ");
+    const liveSpeech = slice.filter(
+      (line) => (line.line || "").trim() && !line.voiceover && !isVoiceoverSpeaker(project, line.speaker || ""),
+    );
+    const acting =
+      song || graphicScene(scene) || !spokenText
+        ? ""
+        : liveSpeech.length
+          ? faceActing(liveSpeech.map((line) => line.line || "").join(" "), `${visible} ${summary}`)
+          : "Mouths stay closed. The voice-over is heard.";
+    const failedPack =
+      !productHere &&
+      /\b(?:old|failed|former|generic|another|the other|cheap|usual)\b.{0,40}\b(?:creatine|protein|powder|gummies|pills?|bottle|pack|shaker|supplement)\b|\b(?:creatine|protein|powder|gummies|pills?|bottle|pack|shaker|supplement)\b.{0,40}\b(?:old|failed|not working|doesn't work|wasn't enough)\b/i.test(
+        `${visible} ${summary} ${sceneText}`,
+      )
+        ? "Any pack in this problem beat is a plain generic one, not the attached product. The attached product stays out until the solution."
+        : "";
     const actionLine = [
       graphicScene(scene) ? "The frame holds the card." : heardBeforeReaction(project, scene, slice, peopleHere, visible),
+      acting,
       stayed ? "" : placement,
+      failedPack,
       outfit,
       ...logoTags,
     ]
@@ -2642,14 +2862,26 @@ function simpleScenePrompt(options: CompactPromptOptions) {
       .join(" ")
       .replace(/[ \t]{2,}/g, " ")
       .trim();
+    const visibleAction = lipsync
+      ? actionLine
+          .replace(/\bOnly @(?:Image|Video)\d+ speaks\.?/gi, "")
+          .replace(/\bNo singing\.?/gi, "")
+          .replace(/\bMouths stay closed\.?/gi, "")
+          .replace(/\bnobody lip syncs\.?/gi, "")
+          .replace(/[ \t]{2,}/g, " ")
+          .trim()
+      : actionLine;
+    const actionWithCue = lipsync
+      ? [visibleAction, lipsyncCue(singerTags, sliceStart, sliceStart + (cutSeconds[i] || 0))].filter(Boolean).join(" ")
+      : visibleAction;
     return [
       `SCENE ${i + 1} | Duration: ${cutSeconds[i]}s | Shot: ${shotName}`,
       ugc ? ugcLookLine() : "",
       `- CAMERA: ${ugc ? "Handheld iPhone. The phone moves to frame what this scene shows." : `${shotName}.`}`,
       stateLine,
       facts,
-      `- ACTION: ${actionLine || "The action in this scene plays out."}`,
-      dialogueSection(spokenLines),
+      `- ACTION: ${actionWithCue || "The action in this scene plays out."}`,
+      lipsync ? "" : dialogueSection(spokenLines),
     ]
       .filter(Boolean)
       .join("\n");
@@ -2673,11 +2905,13 @@ function simpleScenePrompt(options: CompactPromptOptions) {
       if (item.kind !== "product") return "";
       const tag = `@Image${index + 1}`;
       if (!blocks.some((block) => new RegExp(`${escapeRegExp(tag)}\\b`).test(block))) return "";
-      return `- ${tag} is ${productPromptName(project, item.name, item.notes || "")}.`;
+      const called = productPromptName(project, item.name, item.notes || "");
+      const screen = productIsApp(project, item.name) ? ` ${appOnIphoneLine(called)}` : "";
+      return `- ${tag} is ${called}.${screen}`.replace(/\s{2,}/g, " ").trim();
     })
     .filter(Boolean);
   const productBullets = taggedProductBullets.length ? taggedProductBullets : [proseProduct].filter(Boolean);
-  const spokenLanguage = project.dialogueLanguage === "spanish" ? "Spanish" : "English";
+  const spokenLanguage = dialogueLanguageInfo(project.dialogueLanguage).label;
   const everySceneIsUgc = blocks.length > 0 && blocks.every((block) => block.includes(UGC_LOOK));
   const styleLine = everySceneIsUgc
     ? "Style: realistic handheld shaky camera, raw iphone footage."
@@ -2686,29 +2920,37 @@ function simpleScenePrompt(options: CompactPromptOptions) {
       : project.style === "claymation"
         ? "Style: Claymation."
         : "Style: Pixar.";
+  const appProduct = images.find((item) => item.kind === "product" && productIsApp(project, item.name));
+  const appRule = appProduct ? appOnIphoneLine(productPromptName(project, appProduct.name, appProduct.notes || "")) : "";
   const header = [
-    dialogueLanguageLine(project),
+    lipsync
+      ? "The soundtrack is @Audio1. The person in frame lip syncs the lyrics of @Audio1, in time with that file, while doing the action of each scene."
+      : dialogueLanguageLine(project),
     everySceneIsUgc ? ugcLookLine() : "",
     "[GLOBAL SETUP]",
     styleLine,
     song
-      ? continues
-        ? "Audio: @Audio1 is this slice from 00:00. The picture continues after the previous frame."
-        : "Audio: @Audio1 plays from the first frame. The song is already playing."
-      : `Audio: Sync the spoken lines in ${spokenLanguage}. Room tone and those lines are the soundtrack.`,
+      ? songAudioDirection(project.song?.performance === "lipsync", continues)
+      : `Audio: Sync the spoken lines in ${spokenLanguage}. Room tone and those lines are the soundtrack. Each speaker keeps one voice: age, tone, and grain stay the same every line.`,
+    "Acting: every spoken line has a lived voice and a face that acts. Microexpressions land before the words. Eyes, brows, mouth, and breath change with the line. Nobody speaks with a flat face.",
     toneShift(scenes),
-    song ? "Each scene shows the event in its quoted lyric. Nobody sings and nobody mouths the words. Mouths stay closed. The song is the only voice. The product is on screen only in the scene that uses it." : "",
+    song
+      ? "The product is on screen only in the scene that uses it."
+      : "The attached product is the solution only. Problem beats leave it out. A failed or old remedy in the problem is a plain generic pack, never the attached product photo.",
     previousLine,
     ...speakerLines,
     tailLine,
-    continues ? "The previous scene already finished. This part starts on its own action. Do not replay the last gesture." : "",
-    characterVideos ? "Speaking faces are @Video, with that voice." : "",
+    continues
+      ? "The previous scene already finished. This part starts on its own action. Do not replay the last gesture. Every returning person keeps the same face, age, hair, skin, and body as before. Clothes change only when this part says they changed."
+      : "",
+    characterVideos ? "Speaking faces are @Video, with that voice. Match that face and that voice every time that person returns." : "",
     narrated ? "Narrator lines are voice-over. The picture shows what they describe." : "",
     "[CONTINUITY RULE]",
-    "Characters keep the positions below across cuts until a scene states that they move. They stay grounded, with natural shadows, clear of the furniture.",
+    "Characters keep the positions below across cuts until a scene states that they move. They stay grounded, with natural shadows, clear of the furniture. The same named person is the same face in every scene and every part. Never swap a face, a haircut, or an age mid-film. Camera size and angle change when the feeling or the distance changes. Do not repeat the same framing twice in a row.",
     "[CHARACTER ROLES & POSITIONS]",
     ...positions.values(),
     ...placeBullets,
+    appRule,
     ...productBullets,
     "[SCENE BREAKDOWN]",
   ]

@@ -2,14 +2,16 @@ import { after, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
-import { getAuthUser, loadOwnedProject } from "@/lib/auth";
+import { getAuthUser } from "@/lib/auth";
+import { listWorkspaceProjects, loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { normalizeAspectRatio, clampTotalDuration, createId } from "@/lib/ids";
 import { ensureReferenceSlots } from "@/lib/refs";
 import { songScriptText } from "@/lib/song";
 import { scaleEstimatedSeconds } from "@/lib/timing";
+import { libraryProject, projectNeedsBackgroundRecovery } from "@/lib/library-view";
 import { recoverPendingVideos } from "@/lib/pipeline";
+import { finishVideoEdit } from "@/lib/video-edit";
 import { driveProduce } from "@/lib/produce";
-import type { Project } from "@/lib/types";
 
 // Polling while the tab is open also moves a generation forward. The lease keeps
 // this from racing the cron worker.
@@ -18,8 +20,8 @@ function nudgeGenerations(projects: Project[]) {
   if (!live.length) return;
   after(Promise.allSettled(live.map((project) => driveProduce(project.id, 40_000))));
 }
-import { createProject, deleteProject, listProjects, resetStoryboard, saveProject, archiveReadyVideos } from "@/lib/store";
-import { isDialogueLanguage, isVisualStyle, type AspectRatio, type DialogueLanguage, type Scene, type VisualStyle, type WorkflowStep } from "@/lib/types";
+import { createProject, deleteProject, resetStoryboard, saveProject, archiveReadyVideos } from "@/lib/store";
+import { isDialogueLanguage, isVisualStyle, type AspectRatio, type DialogueLanguage, type Project, type Scene, type VisualStyle, type WorkflowStep } from "@/lib/types";
 
 export async function GET(request: Request) {
   const user = await getAuthUser();
@@ -31,23 +33,40 @@ export async function GET(request: Request) {
     if ("response" in loaded) return loaded.response;
     nudgeGenerations([loaded.project]);
     try {
-      return NextResponse.json(await recoverPendingVideos(loaded.project));
+      const recovered = await recoverPendingVideos(loaded.project);
+      return NextResponse.json(await finishOpenEdit(recovered));
     } catch {
       return NextResponse.json(loaded.project);
     }
   }
-  const list = await listProjects(user.id);
+  const list = await listWorkspaceProjects(user);
   nudgeGenerations(list);
-  await Promise.all(
-    list.map(async (project) => {
-      try {
-        await recoverPendingVideos(project);
-      } catch {
-        // Keep the last saved project if OpenRouter is unreachable.
-      }
-    }),
-  );
-  return NextResponse.json(list);
+  const pending = list.filter(projectNeedsBackgroundRecovery);
+  if (pending.length) {
+    after(
+      Promise.allSettled(
+        pending.map(async (project) => {
+          try {
+            const recovered = await recoverPendingVideos(project);
+            await finishOpenEdit(recovered);
+          } catch {
+            // The saved project stays on the board until the next visit.
+          }
+        }),
+      ),
+    );
+  }
+  return NextResponse.json(list.map(libraryProject));
+}
+
+async function finishOpenEdit(project: Project) {
+  const status = project.videoEdit?.status;
+  if (status !== "generating" && status !== "splicing") return project;
+  try {
+    return await finishVideoEdit(project);
+  } catch {
+    return project;
+  }
 }
 
 export async function POST(request: Request) {
@@ -77,6 +96,7 @@ export async function PATCH(request: Request) {
     durationAuto?: boolean;
     workflowStep?: WorkflowStep;
     songBrief?: string;
+    songPerformance?: "voiceover" | "lipsync";
     scenes?: Scene[];
     clearScript?: boolean;
     clearSong?: boolean;
@@ -90,6 +110,7 @@ export async function PATCH(request: Request) {
     resetStoryboard(project);
     project.scriptText = "";
     project.scriptName = "";
+    delete project.scriptSource;
     delete project.song;
     if (body.clearSong) project.targetDurationSeconds = 15;
     project.workflowStep = body.clearSong ? "song" : "script";
@@ -101,6 +122,16 @@ export async function PATCH(request: Request) {
     project.targetDurationSeconds = clampTotalDuration(body.targetDurationSeconds);
     project.durationAuto = false;
     project.durationPending = false;
+  }
+  if (project.song && (body.songPerformance === "voiceover" || body.songPerformance === "lipsync")) {
+    const requested = body.songPerformance === "lipsync" ? "voiceover" : body.songPerformance;
+    const current = project.song.performance === "lipsync" ? "lipsync" : "voiceover";
+    if (current !== requested) {
+      project.song.performance = requested;
+      resetStoryboard(project);
+    } else if (!project.song.performance) {
+      project.song.performance = requested;
+    }
   }
   if (project.song && typeof body.songBrief === "string") {
     const brief = body.songBrief.trim();
@@ -122,6 +153,7 @@ export async function PATCH(request: Request) {
   }
   if (
     body.workflowStep === "script" ||
+    body.workflowStep === "structure" ||
     body.workflowStep === "song" ||
     body.workflowStep === "setup" ||
     body.workflowStep === "review" ||
@@ -194,6 +226,14 @@ export async function DELETE(request: Request) {
   if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 });
   const loaded = await loadOwnedProject(id);
   if ("response" in loaded) return loaded.response;
-  await deleteProject(id);
+  if (loaded.project.ownerId && loaded.project.ownerId !== loaded.user.id) {
+    return NextResponse.json({ error: "Couldn't delete that folder. Only the owner can." }, { status: 403 });
+  }
+  try {
+    await deleteProject(id);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Couldn't delete that folder.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { LibraryZone } from "@/components/library/types";
 
 export function MobileNav({
@@ -9,6 +10,7 @@ export function MobileNav({
   onProducts,
   onStories,
   onClone,
+  onTeams,
   onCreate,
   onSong,
   onAccount,
@@ -20,43 +22,95 @@ export function MobileNav({
   onProducts: () => void;
   onStories: () => void;
   onClone: () => void;
+  onTeams: () => void;
   onCreate: () => void;
   onSong: () => void;
   onAccount: () => void;
   createLocked?: boolean;
 }) {
-  const items = [
+  const [more, setMore] = useState(false);
+  const primary = [
     { label: "Create", onClick: onCreate, icon: PlusGlyph, active: false, locked: createLocked },
-    { label: "Suno", onClick: onSong, icon: SongGlyph, active: false, locked: createLocked },
     { label: "Videos", onClick: onVideos, icon: VideosGlyph, active: zone === "videos", locked: false },
     { label: "Stories", onClick: onStories, icon: StoryGlyph, active: zone === "stories", locked: false },
-    { label: "Clone", onClick: onClone, icon: CloneGlyph, active: zone === "clone", locked: false },
     { label: "Products", onClick: onProducts, icon: ProductGlyph, active: zone === "products", locked: false },
+  ];
+  const extra = [
+    { label: "Suno", onClick: onSong, icon: SongGlyph, active: false, locked: createLocked },
+    { label: "Clone", onClick: onClone, icon: CloneGlyph, active: zone === "clone", locked: false },
     { label: "Drafts", onClick: onDrafts, icon: DraftGlyph, active: zone === "drafts", locked: false },
+    { label: "Teams", onClick: onTeams, icon: TeamGlyph, active: zone === "teams", locked: false },
     { label: "Account", onClick: onAccount, icon: AccountGlyph, active: false, locked: false },
   ];
+  const moreActive = extra.some((item) => item.active);
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--cf-line)] bg-[rgba(20,20,23,0.82)] backdrop-blur-xl lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white lg:hidden"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       aria-label="Primary"
     >
-      <ul className="flex overflow-x-auto">
-        {items.map((item) => (
-          <li key={item.label} className="min-w-[4.25rem] flex-1">
+      {more ? (
+        <div className="border-b border-black/10 bg-white px-3 py-3">
+          <ul className="grid grid-cols-3 gap-2">
+            {extra.map((item) => (
+              <li key={item.label}>
+                <button
+                  type="button"
+                  disabled={item.locked}
+                  onClick={() => {
+                    setMore(false);
+                    item.onClick();
+                  }}
+                  className={`no-press flex min-h-14 w-full flex-col items-center justify-center gap-1 rounded-2xl border text-[11px] disabled:cursor-not-allowed disabled:opacity-40 ${item.active ? "border-[#3d5afe]/40 bg-[#eef1ff] text-[#3d5afe]" : "border-black/10 bg-[#f7f8fa] text-[#3f434b]"}`}
+                >
+                  <item.icon />
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <ul className="grid grid-cols-5">
+        {primary.map((item) => (
+          <li key={item.label}>
             <button
               type="button"
-              onClick={item.onClick}
+              onClick={() => {
+                setMore(false);
+                item.onClick();
+              }}
               disabled={item.locked}
-              className={`no-press flex min-h-14 w-full flex-col items-center justify-center gap-1 px-1 text-[10px] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-40 ${item.active ? "text-[var(--cf-ink)]" : "text-[var(--cf-muted)]"}`}
+              className={`no-press flex min-h-14 w-full flex-col items-center justify-center gap-1 px-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-40 ${item.active ? "text-[#3d5afe]" : "text-[#6b7079]"}`}
             >
               <item.icon />
               {item.label}
             </button>
           </li>
         ))}
+        <li>
+          <button
+            type="button"
+            aria-expanded={more}
+            onClick={() => setMore((open) => !open)}
+            className={`no-press flex min-h-14 w-full flex-col items-center justify-center gap-1 px-1 text-[11px] ${more || moreActive ? "text-[#3d5afe]" : "text-[#6b7079]"}`}
+          >
+            <MoreGlyph />
+            More
+          </button>
+        </li>
       </ul>
     </nav>
+  );
+}
+
+function MoreGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="3.2" cy="8" r="1.15" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+      <circle cx="12.8" cy="8" r="1.15" fill="currentColor" />
+    </svg>
   );
 }
 
@@ -110,6 +164,16 @@ function SongGlyph() {
       <path d="M6 12.2V3.2l7-1.2v8.4" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
       <circle cx="4.4" cy="12.2" r="1.6" stroke="currentColor" strokeWidth="1.4" />
       <circle cx="11.4" cy="10.4" r="1.6" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function TeamGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="6" cy="5.2" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="11" cy="6" r="1.4" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M2.8 12.2c.4-1.7 1.7-2.6 3.2-2.6s2.8.9 3.2 2.6M9.2 9.8c1 .2 1.8.8 2.2 1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }

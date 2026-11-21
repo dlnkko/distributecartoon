@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Brand } from "@/components/Brand";
+import { SidebarApiKeys } from "@/components/KieKeyGate";
 import { CreditsPill, CreditsWidget } from "@/components/library/CreditsWidget";
 import { FilterChips } from "@/components/library/FilterChips";
 import { MobileNav } from "@/components/library/MobileNav";
@@ -10,6 +11,7 @@ import { VideoGrid } from "@/components/library/VideoGrid";
 import { ProductsPanel } from "@/components/library/ProductsPanel";
 import { ClonePanel } from "@/components/library/ClonePanel";
 import { StoriesPanel } from "@/components/library/StoriesPanel";
+import { TeamsPanel } from "@/components/library/TeamsPanel";
 import type { Project } from "@/lib/types";
 
 function matchesDuration(duration: number, filter: LibraryFilter) {
@@ -29,6 +31,9 @@ export function LibraryShell({
   onZone,
   onPlay,
   onEdit,
+  onDeleteFolder,
+  folder = null,
+  onFolderBack,
   onOpenDraft,
   onCreate,
   onCreateSong,
@@ -51,7 +56,10 @@ export function LibraryShell({
   error?: string;
   onZone: (zone: LibraryZone) => void;
   onPlay: (item: LibraryVideo) => void;
-  onEdit: (projectId: string) => void;
+  onEdit: (item: LibraryVideo) => void;
+  onDeleteFolder?: (projectId: string) => Promise<void> | void;
+  folder?: { title: string; projectId?: string; videos: LibraryVideo[]; generating: LibraryGenerating[]; error?: string } | null;
+  onFolderBack?: () => void;
   onOpenDraft: (projectId: string) => void;
   onCreate: () => void;
   onCreateSong: () => void;
@@ -72,8 +80,17 @@ export function LibraryShell({
   const [view, setView] = useState<LibraryView>("grid");
   const [narrow, setNarrow] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [confirmFolder, setConfirmFolder] = useState(false);
+  const [removingFolder, setRemovingFolder] = useState(false);
+  useEffect(() => {
+    setConfirmFolder(false);
+    setRemovingFolder(false);
+  }, [folder?.projectId]);
   const [creditsOpen, setCreditsOpen] = useState(false);
 
+  const inFolder = Boolean(folder) && zone === "videos";
+  const boardVideos = inFolder && folder ? folder.videos : videos;
+  const boardGenerating = inFolder && folder ? folder.generating : generating;
   const needle = query.trim().toLowerCase();
   const shownDrafts = useMemo(() => {
     const next = drafts.filter((item) => !needle || item.title.toLowerCase().includes(needle));
@@ -85,7 +102,7 @@ export function LibraryShell({
     return next;
   }, [drafts, needle, sort]);
   const finished = useMemo(() => {
-    const next = videos.filter((item) => {
+    const next = boardVideos.filter((item) => {
       if (needle && !(item.title || "untitled video").toLowerCase().includes(needle)) return false;
       if (filter === "processing") return false;
       return matchesDuration(item.duration, filter);
@@ -97,37 +114,41 @@ export function LibraryShell({
       return sort === "oldest" ? left - right : right - left;
     });
     return next;
-  }, [videos, needle, filter, sort]);
+  }, [boardVideos, needle, filter, sort]);
 
   const pending = useMemo(
     () =>
-      generating.filter((item) => {
+      boardGenerating.filter((item) => {
         if (needle && !item.title.toLowerCase().includes(needle)) return false;
         if (filter !== "all" && filter !== "processing" && !matchesDuration(item.duration, filter)) return false;
         return true;
       }),
-    [generating, needle, filter],
+    [boardGenerating, needle, filter],
   );
 
-  const total = videos.length + generating.length;
+  const total = boardVideos.length + boardGenerating.length;
   const shown = finished.length + pending.length;
-  const empty = zone === "drafts" ? drafts.length === 0 : zone === "products" || zone === "stories" || zone === "clone" ? false : total === 0;
+  const empty = zone === "drafts" ? drafts.length === 0 : zone === "products" || zone === "stories" || zone === "clone" || zone === "teams" ? false : total === 0;
   const summary =
-    zone === "clone"
+    zone === "teams"
+      ? "Invite people by email. They can open this account and work on its videos."
+      : zone === "clone"
       ? "Upload a video. The trouble stays, and its cause becomes the pain point. The remedy becomes your product."
       : zone === "stories"
       ? "A drama from a product. You pick the look after."
       : zone === "products"
-      ? "Saved once. Pick them in any video."
+      ? "Save a product once. Use it in any video."
       : zone === "drafts"
       ? drafts.length
         ? `${drafts.length} unfinished ${drafts.length === 1 ? "video" : "videos"}`
         : "Unfinished videos land here."
-      : empty
-        ? "Finished videos will appear here."
-        : generating.length
-          ? `${generating.length} processing, ${videos.length} ready`
-          : `${videos.length} finished ${videos.length === 1 ? "video" : "videos"}`;
+      : inFolder
+        ? "The original stays here. Edits and new scenes are the clips you generate."
+        : empty
+          ? "Finished videos will appear here."
+          : boardGenerating.length
+            ? `${boardGenerating.length} processing, ${boardVideos.length} ready`
+            : `${boardVideos.length} finished ${boardVideos.length === 1 ? "video" : "videos"}`;
 
   useEffect(() => {
     if (!menu) return;
@@ -188,8 +209,13 @@ export function LibraryShell({
             <DraftIcon className={narrow ? "h-3.5 w-3.5" : "h-4 w-4"} />
             {narrow ? null : "Drafts"}
           </button>
+          <button type="button" aria-label="Teams" aria-current={zone === "teams" ? "page" : undefined} onClick={() => onZone("teams")} className={`no-press flex items-center rounded-xl text-sm font-medium ${zone === "teams" ? "bg-[linear-gradient(135deg,rgba(61,90,254,0.2),rgba(61,90,254,0.12))] text-[var(--cf-ink)] shadow-[0_0_24px_rgba(61,90,254,0.16)]" : "text-[var(--cf-muted)] hover:bg-black/[0.04] hover:text-[var(--cf-ink)]"} ${narrow ? "size-9 justify-center" : "min-h-11 w-full gap-3 px-3"}`}>
+            <TeamIcon className={narrow ? "h-3.5 w-3.5" : "h-4 w-4"} />
+            {narrow ? null : "Teams"}
+          </button>
         </nav>
         <div className={narrow ? "px-2 pb-2" : "px-3 pb-2"}>
+          <SidebarApiKeys compact={narrow} />
           <CreditsWidget credits={credits} compact={narrow} onBuy={onCredits} />
         </div>
         <div className={`relative ${narrow ? "p-2" : "p-3"}`} data-account-menu>
@@ -237,24 +263,65 @@ export function LibraryShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 border-b border-[var(--cf-line)] bg-[rgba(247,248,250,0.82)] px-4 py-4 backdrop-blur-xl sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-20 border-b border-[var(--cf-line)] bg-[#f7f8fa] px-4 py-4 sm:px-6 lg:px-8">
           <div className="pointer-events-none absolute -top-16 left-10 h-40 w-80 rounded-full bg-[radial-gradient(circle,rgba(61,90,254,0.22),transparent_68%)] blur-3xl" />
-          <div className="relative flex items-end gap-3">
+          <div className="relative flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              <h2 className="display text-[40px] leading-none font-semibold tracking-[-0.045em] sm:text-5xl">{zone === "drafts" ? "Drafts" : zone === "products" ? "Products" : zone === "stories" ? "Stories" : zone === "clone" ? "Clone" : "Your videos"}</h2>
-              <p className="mt-2 text-sm text-[var(--cf-muted)]">{summary}</p>
-            </div>
-            <div className="flex items-center gap-2 lg:hidden">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  {inFolder ? (
+                    <button type="button" onClick={onFolderBack} className="mb-2 inline-flex min-h-11 items-center text-sm font-medium text-[var(--cf-muted)]">
+                      Your videos
+                    </button>
+                  ) : null}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="display min-w-0 text-[1.65rem] leading-none font-semibold tracking-[-0.045em] sm:text-5xl">{inFolder ? folder?.title || "Project" : zone === "drafts" ? "Drafts" : zone === "products" ? "Products" : zone === "stories" ? "Stories" : zone === "clone" ? "Clone" : zone === "teams" ? "Teams" : "Your videos"}</h2>
+                    {inFolder && onDeleteFolder && folder?.projectId ? (
+                      confirmFolder ? (
+                        <span className="inline-flex items-center gap-2 rounded-xl border border-[var(--cf-line)] bg-[var(--cf-surface)] px-2 py-1">
+                          <span className="px-1 text-xs text-[var(--cf-muted)]">Delete this folder?</span>
+                          <button type="button" onClick={() => setConfirmFolder(false)} className="no-press h-9 rounded-lg px-2 text-xs">
+                            Keep
+                          </button>
+                          <button
+                            type="button"
+                            disabled={removingFolder}
+                            onClick={() => {
+                              const projectId = folder.projectId;
+                              if (!projectId || removingFolder) return;
+                              setRemovingFolder(true);
+                              void Promise.resolve(onDeleteFolder(projectId))
+                                .then(() => setConfirmFolder(false))
+                                .catch(() => undefined)
+                                .finally(() => setRemovingFolder(false));
+                            }}
+                            className="h-9 rounded-lg bg-[#e11d48] px-3 text-xs font-semibold text-white disabled:opacity-40"
+                          >
+                            {removingFolder ? "Deleting..." : "Delete"}
+                          </button>
+                        </span>
+                      ) : (
+                        <button type="button" onClick={() => setConfirmFolder(true)} className="no-press inline-flex h-11 items-center rounded-xl border border-[#e11d48]/30 px-3 text-sm font-medium text-[#e11d48]">
+                          Delete folder
+                        </button>
+                      )
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 lg:hidden">
               {zone === "videos" || zone === "drafts" ? (
                 <button type="button" className="no-press grid h-11 w-11 place-items-center rounded-xl border border-[var(--cf-line)] bg-[var(--cf-surface)]" aria-label={searchOpen ? "Close search" : "Search videos"} aria-expanded={searchOpen} onClick={() => setSearchOpen((open) => !open)}>
                   <SearchIcon />
                 </button>
               ) : null}
-              <CreditsPill credits={credits} onClick={() => setCreditsOpen(true)} />
+                  <CreditsPill credits={credits} onClick={() => setCreditsOpen(true)} />
+                </div>
+              </div>
+              <p className="mt-2 max-w-xl text-sm leading-5 text-[var(--cf-muted)]">{summary}</p>
             </div>
           </div>
 
-          <div className={`relative mt-4 flex flex-wrap items-center gap-2 ${zone === "products" || zone === "stories" || zone === "clone" ? "hidden" : ""}`}>
+          <div className={`relative mt-4 flex flex-wrap items-center gap-2 ${zone === "products" || zone === "stories" || zone === "clone" || zone === "teams" ? "hidden" : ""}`}>
             <label className={`relative min-w-0 flex-1 ${searchOpen ? "flex" : "hidden lg:block"}`}>
               <span className="sr-only">Search videos</span>
               <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--cf-muted)]">
@@ -296,6 +363,7 @@ export function LibraryShell({
 
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-10">
           {error ? <p className="mb-4 text-sm text-[#e11d48]">{error}</p> : null}
+          {inFolder && folder?.error ? <p className="mb-4 text-sm text-[#e11d48]">{folder.error}</p> : null}
           {createLocked && createNotice ? (
             <p className="mb-4 rounded-xl border border-[#3d5afe]/40 bg-[#3d5afe]/10 px-3 py-2 text-sm text-[#2a3fcf] lg:hidden">{createNotice}</p>
           ) : null}
@@ -305,6 +373,8 @@ export function LibraryShell({
             <StoriesPanel onOpen={onOpenStory} onProducts={() => onZone("products")} />
           ) : zone === "clone" ? (
             <ClonePanel onOpen={onOpenStory} onProducts={() => onZone("products")} />
+          ) : zone === "teams" ? (
+            <TeamsPanel />
           ) : zone === "drafts" ? (
             shownDrafts.length === 0 ? (
               <div className="mx-auto mt-10 flex max-w-lg flex-col items-center rounded-[20px] border border-[var(--cf-line)] bg-[radial-gradient(circle_at_50%_0%,rgba(61,90,254,0.22),transparent_55%),var(--cf-surface)] px-6 py-16 text-center shadow-[0_1px_2px_rgba(12,12,12,0.04)]">
@@ -335,6 +405,8 @@ export function LibraryShell({
                 ))}
               </div>
             )
+          ) : inFolder ? (
+            <FolderBoard videos={finished} generating={pending} view={view} resolveSrc={resolveSrc} downloadName={downloadName} onPlay={onPlay} onEdit={onEdit} />
           ) : empty ? (
             <div className="mx-auto mt-10 flex max-w-lg flex-col items-center rounded-[20px] border border-[var(--cf-line)] bg-[radial-gradient(circle_at_50%_0%,rgba(61,90,254,0.22),transparent_55%),var(--cf-surface)] px-6 py-16 text-center shadow-[0_1px_2px_rgba(12,12,12,0.04)]">
               <p className="display text-3xl">No videos yet</p>
@@ -355,15 +427,17 @@ export function LibraryShell({
               downloadName={downloadName}
               onPlay={onPlay}
               onEdit={onEdit}
+              onDelete={onDeleteFolder ? (item) => onDeleteFolder(item.projectId) : undefined}
               onCreate={onCreate}
               createLocked={createLocked}
               createNotice={createNotice}
+              showCreate={!inFolder}
             />
           )}
         </div>
       </div>
 
-      <MobileNav zone={zone} onVideos={() => onZone("videos")} onDrafts={() => onZone("drafts")} onProducts={() => onZone("products")} onStories={() => onZone("stories")} onClone={() => onZone("clone")} onCreate={onCreate} onSong={onCreateSong} onAccount={onAccount} createLocked={createLocked} />
+      <MobileNav zone={zone} onVideos={() => onZone("videos")} onDrafts={() => onZone("drafts")} onProducts={() => onZone("products")} onStories={() => onZone("stories")} onClone={() => onZone("clone")} onTeams={() => onZone("teams")} onCreate={onCreate} onSong={onCreateSong} onAccount={onAccount} createLocked={createLocked} />
 
       {creditsOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden">
@@ -396,6 +470,59 @@ function Avatar({ profile, compact = false }: { profile?: LibraryProfile | null;
   );
 }
 
+function FolderBoard({
+  videos,
+  generating,
+  view,
+  resolveSrc,
+  downloadName,
+  onPlay,
+  onEdit,
+}: {
+  videos: LibraryVideo[];
+  generating: LibraryGenerating[];
+  view: LibraryView;
+  resolveSrc: (path?: string) => string;
+  downloadName: (item: LibraryVideo) => string;
+  onPlay: (item: LibraryVideo) => void;
+  onEdit: (item: LibraryVideo) => void;
+}) {
+  const original = videos.filter((item) => item.badge !== "Edit" && item.badge !== "Scene" && item.badge !== "Part");
+  const parts = videos.filter((item) => item.badge === "Part");
+  const edits = videos.filter((item) => item.badge === "Edit");
+  const scenes = videos.filter((item) => item.badge === "Scene");
+  const sections = [
+    { title: "Original", videos: original, generating: [] as LibraryGenerating[] },
+    { title: "Scenes", videos: parts, generating: [] as LibraryGenerating[] },
+    { title: "Edits", videos: edits, generating: generating.filter((item) => item.kind !== "scene") },
+    { title: "New scenes", videos: scenes, generating: generating.filter((item) => item.kind === "scene") },
+  ].filter((section) => section.title !== "Scenes" || section.videos.length > 0);
+  return (
+    <div className="flex flex-col gap-6 sm:gap-8">
+      {sections.map((section) => (
+        <section key={section.title}>
+          <h3 className="mb-3 text-sm font-semibold">{section.title}</h3>
+          {section.videos.length || section.generating.length ? (
+            <VideoGrid
+              videos={section.videos}
+              generating={section.generating}
+              view={view}
+              resolveSrc={resolveSrc}
+              downloadName={downloadName}
+              onPlay={onPlay}
+              onEdit={onEdit}
+              onCreate={() => undefined}
+              showCreate={false}
+            />
+          ) : (
+            <p className="text-sm text-[var(--cf-muted)]">{section.title === "Original" ? "The original video is not here yet." : `No ${section.title.toLowerCase()} yet.`}</p>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function timeAgo(iso: string) {
   const delta = Date.now() - new Date(iso || 0).getTime();
   const mins = Math.max(1, Number.isFinite(delta) ? Math.round(delta / 60000) : 1);
@@ -404,6 +531,16 @@ function timeAgo(iso: string) {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.round(hours / 24);
   return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
+function TeamIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="6" cy="5.2" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="11" cy="6" r="1.4" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M2.8 12.2c.4-1.7 1.7-2.6 3.2-2.6s2.8.9 3.2 2.6M9.2 9.8c1 .2 1.8.8 2.2 1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 function DraftIcon({ className = "h-4 w-4" }: { className?: string }) {

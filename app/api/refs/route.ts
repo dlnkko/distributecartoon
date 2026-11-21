@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { normalizeImageMime, storeGeneratedFile } from "@/lib/assets";
 import { describeProductImage } from "@/lib/product-use-video";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { IMAGE_TOO_SMALL, imagePixelCount, MIN_IMAGE_PIXELS } from "@/lib/images";
 import { emptySlot, ensureReferenceSlots, syncReferenceInclusion } from "@/lib/refs";
 import { saveProject } from "@/lib/store";

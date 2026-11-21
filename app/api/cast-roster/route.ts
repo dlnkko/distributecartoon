@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { identifyScriptCast } from "@/lib/cast-roster";
 import { saveProject } from "@/lib/store";
 

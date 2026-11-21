@@ -1,16 +1,38 @@
 export type VisualStyle = "pixar" | "claymation" | "realistic";
-export type DialogueLanguage = "english" | "spanish";
+
+export const DIALOGUE_LANGUAGES = [
+  { id: "english", label: "English", native: "English", speech: "American English" },
+  { id: "spanish", label: "Spanish", native: "Español", speech: "natural Latin American Spanish" },
+  { id: "french", label: "French", native: "Français", speech: "natural French" },
+  { id: "swedish", label: "Swedish", native: "Svenska", speech: "natural Swedish" },
+  { id: "lithuanian", label: "Lithuanian", native: "Lietuvių", speech: "natural Lithuanian" },
+  { id: "portuguese", label: "Portuguese", native: "Português", speech: "natural Portuguese" },
+  { id: "russian", label: "Russian", native: "Русский", speech: "natural Russian" },
+  { id: "japanese", label: "Japanese", native: "日本語", speech: "natural Japanese" },
+  { id: "chinese", label: "Chinese", native: "中文", speech: "Mandarin Chinese" },
+  { id: "danish", label: "Danish", native: "Dansk", speech: "natural Danish" },
+  { id: "german", label: "German", native: "Deutsch", speech: "natural German" },
+  { id: "italian", label: "Italian", native: "Italiano", speech: "natural Italian" },
+  { id: "polish", label: "Polish", native: "Polski", speech: "natural Polish" },
+  { id: "dutch", label: "Dutch", native: "Nederlands", speech: "natural Dutch" },
+] as const;
+
+export type DialogueLanguage = (typeof DIALOGUE_LANGUAGES)[number]["id"];
 
 export function isVisualStyle(value: unknown): value is VisualStyle {
   return value === "pixar" || value === "claymation" || value === "realistic";
 }
 
 export function isDialogueLanguage(value: unknown): value is DialogueLanguage {
-  return value === "english" || value === "spanish";
+  return DIALOGUE_LANGUAGES.some((item) => item.id === value);
+}
+
+export function dialogueLanguageInfo(value: unknown) {
+  return DIALOGUE_LANGUAGES.find((item) => item.id === value) || DIALOGUE_LANGUAGES[0];
 }
 
 export type AspectRatio = "16:9" | "9:16";
-export type WorkflowStep = "script" | "song" | "setup" | "review" | "cast" | "produce";
+export type WorkflowStep = "script" | "structure" | "song" | "setup" | "review" | "cast" | "produce";
 export type AgentMode = "plan" | "produce";
 
 export type ChatRole = "user" | "assistant" | "system";
@@ -120,6 +142,7 @@ export type ReferenceAsset = {
   useVideoRemoteUrl?: string;
   useVideoNote?: string;
   imageNote?: string;
+  isApp?: boolean;
   savedProductId?: string;
   extraImagePaths?: string[];
   includeInVideo: boolean;
@@ -197,6 +220,26 @@ export type PendingTask = {
   startedAt: string;
 };
 
+export type VideoEditJob = {
+  id: string;
+  sourcePath: string;
+  mode: "edit" | "add";
+  start: number;
+  end: number;
+  note: string;
+  characters: string[];
+  outputSeconds?: number;
+  referenceFragment?: boolean;
+  prompt?: string;
+  status: "preparing" | "generating" | "splicing" | "done" | "error";
+  taskId?: string;
+  clipPath?: string;
+  error?: string;
+  resultPath?: string;
+  splicingAt?: string;
+  createdAt: string;
+};
+
 export type NarratorVoice = {
   source: string;
   taskId?: string;
@@ -215,6 +258,17 @@ export type ArchivedVideo = {
   createdAt: string;
 };
 
+export type ProjectClip = {
+  id: string;
+  kind: "edit" | "scene";
+  title: string;
+  note: string;
+  publicPath: string;
+  duration: number;
+  createdAt: string;
+  sourcePath?: string;
+};
+
 export type LocationPlate = {
   name: string;
   publicPath: string;
@@ -229,11 +283,31 @@ export type SongClip = {
   bridgePublicPath?: string;
 };
 
+export type SongPerformance = "voiceover" | "lipsync";
+
+export type SongWord = {
+  text: string;
+  start: number;
+  end: number;
+};
+
+export type SongLine = {
+  text: string;
+  start: number;
+  end: number;
+  part: number;
+};
+
 export type Song = {
   fileName: string;
   durationSeconds: number;
   lyrics: string;
+  words?: SongWord[];
+  lines?: SongLine[];
+  timedLyrics?: string;
+  lyricSource?: "gemini";
   productBrief?: string;
+  performance?: SongPerformance;
   fullPublicPath?: string;
   clips: SongClip[];
 };
@@ -246,6 +320,8 @@ export type Project = {
   aspectRatio: AspectRatio;
   scriptName: string;
   scriptText: string;
+  storyMode?: "manual" | "automatic";
+  scriptSource?: string;
   storyBrief?: string;
   storyBriefKey?: string;
   productShownKey?: string;
@@ -257,6 +333,7 @@ export type Project = {
   scenes: Scene[];
   batches: Batch[];
   archivedVideos?: ArchivedVideo[];
+  clips?: ProjectClip[];
   references: ReferenceAsset[];
   locationPlates?: LocationPlate[];
   scriptRefCues: ScriptRefCue[];
@@ -265,6 +342,7 @@ export type Project = {
   paidAt?: string;
   paymentId?: string;
   targetDurationSeconds?: number;
+  recommendedDurationSeconds?: number;
   durationPending?: boolean;
   durationAuto?: boolean;
   workflowStep?: WorkflowStep;
@@ -282,6 +360,7 @@ export type Project = {
   pendingTask?: PendingTask;
   taskError?: string;
   produceError?: string;
+  videoEdit?: VideoEditJob;
   pendingQuestions: string[];
   messages: ChatMessage[];
   createdAt: string;

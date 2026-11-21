@@ -41,10 +41,28 @@ export function referenceRanges(raw: string) {
   return fitRangeDurations(readRanges(raw, "CLIPS"));
 }
 
-export type VoiceSpan = { name: string; start: number; end: number; partIndex: number };
+export type VoiceSpan = {
+  name: string;
+  start: number;
+  end: number;
+  partIndex: number;
+  ranges: { start: number; end: number }[];
+};
+
+const VOICE_MIN_SECONDS = 3;
+const VOICE_MAX_SECONDS = 4;
+const VOICE_REPEAT_CAP = 8;
 
 export function voiceMarks(raw: string) {
-  const match = raw.match(/(?:^|\n)\s*VOICES\s*:\s*([^\n]+)/i);
+  return timedMarks(raw, "VOICES", 0.4);
+}
+
+export function lookMarks(raw: string) {
+  return timedMarks(raw, "LOOKS", 0.8);
+}
+
+function timedMarks(raw: string, label: string, minSeconds: number) {
+  const match = raw.match(new RegExp(`(?:^|\\n)\\s*${label}\\s*:\\s*([^\\n]+)`, "i"));
   const line = (match?.[1] || "").trim();
   if (!line || /^(?:none|n\/a|empty|nothing|not applicable)\b/i.test(line)) return [];
   const found: { name: string; start: number; end: number }[] = [];
@@ -52,7 +70,7 @@ export function voiceMarks(raw: string) {
     const name = pair[1].replace(/[,;]+$/, "").trim();
     const start = Number(pair[2]);
     const end = Number(pair[3]);
-    if (!name || !Number.isFinite(start) || !Number.isFinite(end) || end - start < 1.5) continue;
+    if (!name || !Number.isFinite(start) || !Number.isFinite(end) || end - start < minSeconds) continue;
     found.push({ name, start, end });
   }
   return found;
@@ -72,43 +90,76 @@ function flattenSpeakingCuts(raw: string) {
 }
 
 export function speakingCutsTooLong(raw: string) {
-  return voiceMarks(flattenSpeakingCuts(raw)).some((mark) => mark.end - mark.start > 4.05);
+  const voices = voiceMarks(flattenSpeakingCuts(raw.replace(/(?:^|\n)\s*LOOKS\s*:[^\n]*/gi, "")));
+  const looks = lookMarks(raw);
+  return [...voices, ...looks].some((mark) => mark.end - mark.start > 4.05);
 }
 
 export function speakingCutLine(raw: string, durationSeconds: number) {
   const text = raw.replace(/\r/g, "").trim();
   if (!text || /^(?:none|n\/a|empty|nobody|no one)\b/i.test(text)) return "VOICES: none";
-  const wrapped = flattenSpeakingCuts(text);
   const duration = Number(durationSeconds) > 0 ? Number(durationSeconds) : 0;
-  const marks = voiceMarks(wrapped)
+  const voiceSource = text.replace(/(?:^|\n)\s*LOOKS\s*:[^\n]*/gi, "");
+  const marks = clampMarks(voiceMarks(flattenSpeakingCuts(voiceSource)), duration, 0.4);
+  const looks = clampMarks(lookMarks(text), duration, 0.8);
+  if (!marks.length) return "";
+  const lines = [`VOICES: ${formatMarks(marks)}`];
+  if (looks.length) lines.push(`LOOKS: ${formatMarks(looks)}`);
+  return lines.join("\n");
+}
+
+function clampMarks(marks: { name: string; start: number; end: number }[], duration: number, minSeconds: number) {
+  return marks
     .map((mark) => {
       let start = Math.max(0, mark.start);
       let end = mark.end;
       if (duration && end > duration + 0.05) end = duration;
-      if (end - start > 4) end = start + 4;
+      if (end - start > VOICE_MAX_SECONDS) end = start + VOICE_MAX_SECONDS;
       if (duration && start >= duration) return { ...mark, start: 0, end: 0 };
       return { ...mark, start, end };
     })
-    .filter((mark) => mark.end - mark.start >= 1.5);
-  if (!marks.length) return "";
-  return `VOICES: ${marks.map((mark) => `${mark.name} ${mark.start.toFixed(1)}-${mark.end.toFixed(1)}`).join(", ")}`;
+    .filter((mark) => mark.end - mark.start >= minSeconds);
 }
 
-export function chooseVoiceSpans(needed: string[], parts: { index: number; voices: string }[]) {
-  const newest = [...parts].sort((left, right) => right.index - left.index);
+function formatMarks(marks: { name: string; start: number; end: number }[]) {
+  return marks.map((mark) => `${mark.name} ${mark.start.toFixed(1)}-${mark.end.toFixed(1)}`).join(", ");
+}
+
+function fitInside(start: number, end: number, duration: number) {
+  let from = Math.max(0, start);
+  let to = Math.max(from, end);
+  if (duration > 0) to = Math.min(duration, to);
+  if (to - from > VOICE_MAX_SECONDS) to = from + VOICE_MAX_SECONDS;
+  return { start: Number(from.toFixed(2)), end: Number(to.toFixed(2)) };
+}
+
+export function voiceClipRanges(speech: { start: number; end: number }, duration: number) {
+  const spoken = fitInside(speech.start, speech.end, duration);
+  const spokenLength = spoken.end - spoken.start;
+  if (spokenLength >= VOICE_MIN_SECONDS || spokenLength < 0.3) return [spoken];
+  const copies = Math.min(VOICE_REPEAT_CAP, Math.ceil(VOICE_MIN_SECONDS / spokenLength));
+  return Array.from({ length: copies }, () => ({ start: spoken.start, end: spoken.end }));
+}
+
+/** The first part where this person speaks. Later parts keep that same clip. */
+export function chooseVoiceSpans(needed: string[], parts: { index: number; voices: string; duration?: number }[]) {
+  const earliest = [...parts].sort((left, right) => left.index - right.index);
   const chosen: VoiceSpan[] = [];
   for (const name of needed) {
     if (chosen.some((span) => sameSpeaker(span.name, name))) continue;
-    for (const part of newest) {
+    for (const part of earliest) {
       const mark = voiceMarks(part.voices).find((item) => sameSpeaker(item.name, name));
       if (!mark) continue;
-      chosen.push({ name, partIndex: part.index, start: mark.start, end: mark.end });
+      chosen.push({ name, partIndex: part.index, start: mark.start, end: mark.end, ranges: [] });
       break;
     }
   }
   return chosen.map((span) => {
-    const length = Math.min(4, span.end - span.start);
-    return { ...span, end: span.start + length };
+    const part = parts.find((item) => item.index === span.partIndex);
+    const ranges = voiceClipRanges(span, part?.duration || 0);
+    const first = ranges[0];
+    const last = ranges[ranges.length - 1];
+    return { ...span, start: first.start, end: last.end, ranges };
   });
 }
 

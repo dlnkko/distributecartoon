@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
+import { detectDialogueLanguage } from "@/lib/dialogue-detect";
 import { extractScriptText } from "@/lib/script";
 import { resetStoryboard, saveProject } from "@/lib/store";
-import { scriptAskedDuration } from "@/lib/timing";
 
 export const runtime = "nodejs";
 
@@ -25,9 +25,10 @@ export async function POST(request: Request) {
   if (text !== project.scriptText) resetStoryboard(project);
   delete project.song;
   project.scriptName = file.name;
+  project.scriptSource = text;
   project.scriptText = text;
-  const asked = scriptAskedDuration(text);
-  if (asked) project.targetDurationSeconds = asked;
+  const detected = detectDialogueLanguage(text);
+  if (detected) project.dialogueLanguage = detected;
   project.workflowStep = "script";
   await saveProject(project);
   return NextResponse.json({ project, preview: text.slice(0, 1200) });

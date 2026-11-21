@@ -1,6 +1,7 @@
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
+import { detectDialogueLanguage } from "@/lib/dialogue-detect";
 import { storeGeneratedFile } from "@/lib/assets";
 import {
   probeAudioDuration,
@@ -55,8 +56,11 @@ export async function POST(request: Request) {
   }
   const rounded = Math.min(SONG_MAX_SECONDS, Math.max(SONG_MIN_SECONDS, Math.round(duration)));
   let lyrics = "";
+  let words: Awaited<ReturnType<typeof transcribeLyrics>>["words"] = [];
   try {
-    lyrics = await transcribeLyrics(buffer, file.name);
+    const timed = await transcribeLyrics(buffer, file.name);
+    lyrics = timed.text;
+    words = timed.words;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Couldn't read the lyrics.";
     return NextResponse.json({ error: message }, { status: 422 });
@@ -83,23 +87,11 @@ export async function POST(request: Request) {
       relativeParts: [project.id, "song", `part-${String(index + 1).padStart(2, "0")}.mp3`],
       contentType: "audio/mpeg",
     });
-    let bridgePublicPath = "";
-    if (start >= 5) {
-      const bridge = await sliceAudioMp3(buffer, safeExt, start - 5, 5);
-      const bridgeSaved = await storeGeneratedFile({
-        project,
-        buffer: bridge,
-        relativeParts: [project.id, "song", `bridge-${String(index + 1).padStart(2, "0")}.mp3`],
-        contentType: "audio/mpeg",
-      });
-      bridgePublicPath = bridgeSaved.publicPath;
-    }
     clips.push({
       index: index + 1,
       startSeconds: start,
       durationSeconds: length,
       publicPath: saved.publicPath,
-      ...(bridgePublicPath ? { bridgePublicPath } : {}),
     });
     start += length;
   }
@@ -109,12 +101,16 @@ export async function POST(request: Request) {
     fileName: file.name,
     durationSeconds: rounded,
     lyrics,
+    words,
     productBrief,
+    performance: "voiceover",
     fullPublicPath: fullSaved.publicPath,
     clips,
   };
   project.scriptName = file.name;
   project.scriptText = songScriptText(project.song);
+  const detected = detectDialogueLanguage(lyrics);
+  if (detected) project.dialogueLanguage = detected;
   project.targetDurationSeconds = rounded;
   project.durationAuto = false;
   project.durationPending = false;

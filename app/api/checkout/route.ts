@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { whopReady } from "@/lib/whop";
 
 export const runtime = "nodejs";

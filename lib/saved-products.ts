@@ -17,6 +17,7 @@ export type SavedProduct = {
   useNotes: string;
   whenNotes: string;
   extraContext: string;
+  isApp: boolean;
   imagePath: string;
   imageNote: string;
   useVideoPath: string;
@@ -34,6 +35,7 @@ type SavedProductRow = {
   use_notes: string | null;
   when_notes?: string | null;
   extra_context?: string | null;
+  is_app?: boolean | null;
   image_path: string | null;
   image_note: string | null;
   use_video_path: string | null;
@@ -81,6 +83,7 @@ export function savedProductFromRow(row: SavedProductRow): SavedProduct {
     useNotes: row.use_notes || "",
     whenNotes: row.when_notes || "",
     extraContext: row.extra_context || "",
+    isApp: Boolean(row.is_app),
     imagePath: columns.image_path,
     imageNote: columns.image_note,
     useVideoPath: columns.use_video_path,
@@ -111,6 +114,7 @@ export function clearProductSlot(asset: ReferenceAsset) {
   delete asset.useNotes;
   delete asset.whenNotes;
   delete asset.extraContext;
+  delete asset.isApp;
   delete asset.productRead;
   delete asset.productReadKey;
   delete asset.imageNote;
@@ -134,6 +138,8 @@ export function applySavedProduct(project: Project, asset: ReferenceAsset, produ
   asset.useNotes = product.useNotes.trim();
   asset.whenNotes = product.whenNotes.trim();
   asset.extraContext = product.extraContext.trim();
+  if (product.isApp) asset.isApp = true;
+  else delete asset.isApp;
   asset.status = product.imagePath ? "ready" : "empty";
   asset.includeInVideo = Boolean(product.imagePath);
   if (product.pageUrl) asset.pageUrl = product.pageUrl;

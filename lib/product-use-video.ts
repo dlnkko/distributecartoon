@@ -153,7 +153,7 @@ async function geminiText(
   return text;
 }
 
-export async function describeProductImage(buffer: Buffer, mime: string) {
+export async function describeProductImage(buffer: Buffer, mime: string, app = false) {
   const key = getSecrets().geminiApiKey;
   if (!key) throw new Error("GEMINI_API_KEY is missing.");
   const response = await fetch(
@@ -168,7 +168,9 @@ export async function describeProductImage(buffer: Buffer, mime: string) {
             role: "user",
             parts: [
               {
-                text: "Look at this product photo. Report only what is visible. Say whether the frame shows the product itself, its package, or both. If both are visible, describe them as two separate objects: the package first (shape, color, material, print, logo) and then the product (shape, color, texture, and how it sits next to the package). If only one is visible, say which and describe it. A video model must rebuild these exact objects and must not swap the package for the product or drop either one. No ad copy and no scene ideas. Under 120 words.",
+                text: app
+                  ? "Look at this screenshot of a phone app. Describe only the UI that is visible: layout, colors, buttons, and readable text. This picture belongs on an iPhone screen. Do not describe a physical package, a box, a poster, or a laptop. No ad copy and no scene ideas. Under 80 words."
+                  : "Look at this product photo. Report only what is visible. Say whether the frame shows the product itself, its package, or both. If both are visible, describe them as two separate objects: the package first (shape, color, material, print, logo) and then the product (shape, color, texture, and how it sits next to the package). If only one is visible, say which and describe it. A video model must rebuild these exact objects and must not swap the package for the product or drop either one. No ad copy and no scene ideas. Under 120 words.",
               },
               {
                 inlineData: {

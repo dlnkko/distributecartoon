@@ -1,3 +1,4 @@
+import { songCutSeconds } from "./song";
 import type { Scene, SceneShot } from "./types";
 
 function sizeOf(camera: string) {
@@ -24,9 +25,158 @@ function cameraNamedIn(text: string) {
   return [height || "Eye level", size || "medium shot"].join(", ");
 }
 
+const COVERAGE = [
+  "Eye level, wide shot",
+  "Eye level, medium close-up",
+  "Over the shoulder",
+  "Eye level, close-up",
+  "Tracking shot, full shot",
+  "Low angle, medium shot",
+  "High angle, medium shot",
+];
+
+function coverageCycle(people: number) {
+  return COVERAGE.filter((camera) => people >= 2 || !/over the shoulder|two-shot/i.test(camera));
+}
+
+function differentAngle(camera: string, previous: string, people: number) {
+  if (!previous || !sameCameraPerspective(camera, previous)) return camera;
+  const cycle = coverageCycle(people);
+  return cycle.find((item) => !sameCameraPerspective(item, previous)) || camera;
+}
+
+/** A shot the scene itself asks for, or the angle this beat needs. Consecutive beats do not repeat the same frame. */
+export function cameraForCoverage(index: number, action: string, people: number, previous: string) {
+  const named = cameraNamedIn(action);
+  if (named) return differentAngle(named, previous, people);
+  const openingSpace = index === 0 && /\b(door|knock|porch|outside|arrives?|street|hallway|across the)\b/i.test(action);
+  const moving = index > 0 && /\b(walks?|runs?|enters?|leaves?|steps? (?:in|out|away)|crosses)\b/i.test(action);
+  const chosen = openingSpace
+    ? "Eye level, wide shot"
+    : moving
+      ? "Tracking shot, full shot"
+      : coverageCycle(people)[index % coverageCycle(people).length];
+  return differentAngle(chosen, previous, people);
+}
+
 function camerasFor(first: string, beats: string[]) {
-  const start = first.trim() || "Eye level, medium shot";
-  return beats.map((beat) => cameraNamedIn(beat) || start);
+  let previous = "";
+  return beats.map((beat, index) => {
+    const named = cameraNamedIn(beat) || (index === 0 ? cameraNamedIn(first) : "");
+    const camera = named ? differentAngle(named, previous, 2) : cameraForCoverage(index, beat, 2, previous);
+    previous = camera;
+    return camera;
+  });
+}
+
+const THRESHOLD = /\b(?:front door|doorway|doorbell|knocks?|knocking|porch|doorstep|front step|opens? (?:the |a |her |his |their )?door|answers? the door)\b/i;
+
+function nameIn(sentence: string, name: string) {
+  const escaped = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return Boolean(escaped) && new RegExp(`\\b${escaped}\\b`, "i").test(sentence);
+}
+
+function nameList(names: string[]) {
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+/**
+ * A door is two spaces. The person who opens it is inside.
+ * Anyone else who has not stepped in is still outside.
+ */
+export function thresholdBlocking(text: string, names: string[]) {
+  const cast = names.map((name) => name.trim()).filter((name) => name.length > 1 && !/^narrator$/i.test(name));
+  if (!THRESHOLD.test(text) || cast.length < 2) return "";
+  const sentences = text.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
+  const inside = new Set<string>();
+  const beside = new Set<string>();
+  const entered = new Set<string>();
+  let anchor = "";
+  for (const sentence of sentences) {
+    const present = cast.filter((name) => nameIn(sentence, name));
+    if (/\b(?:opens?|opening|answers?)\s+(?:the\s+|a\s+|her\s+|his\s+|their\s+)?door\b|\bin the doorway\b/i.test(sentence)) {
+      for (const name of present) inside.add(name);
+      if (present[0]) anchor = present[0];
+    }
+    if (anchor && /\b(?:beside|next to|with|against)\s+(?:her|him|them)\b/i.test(sentence)) {
+      for (const name of present) {
+        if (!inside.has(name)) beside.add(name);
+      }
+    }
+    if (/\b(?:steps?|comes?|walks?|goes?)\s+(?:in|inside|into)\b|\benters?\b/i.test(sentence)) {
+      for (const name of present) entered.add(name);
+    }
+  }
+  if (!inside.size) {
+    return "The door separates the outside from the inside. A person who arrives or knocks stays outside until the action says they step in. The person who opens the door stays inside until they step out.";
+  }
+  const outside = cast.filter((name) => !inside.has(name) && !beside.has(name) && !entered.has(name));
+  const bits = [`${nameList([...inside])} ${inside.size > 1 ? "are" : "is"} inside and at the door.`];
+  if (beside.size) bits.push(`${nameList([...beside])} ${beside.size > 1 ? "stay" : "stays"} with ${anchor}.`);
+  if (outside.length) {
+    bits.push(
+      `${nameList(outside)} ${outside.length > 1 ? "are" : "is"} outside the door and ${outside.length > 1 ? "have" : "has"} not entered.`,
+    );
+  }
+  if (entered.size) bits.push(`${nameList([...entered])} ${entered.size > 1 ? "cross" : "crosses"} the threshold in this action.`);
+  bits.push("The door stays between those two spaces until someone crosses it.");
+  return bits.join(" ");
+}
+
+export function scriptAsksForCameras(script: string) {
+  return /\b(close-?ups?|extreme close|wide shots?|medium(?: full)? shots?|medium close-ups?|full shots?|over[- ]the[- ]shoulders?|two-shots?|dolly|tracking shots?|low angles?|high angles?|primer(?:os)? planos?|plano (?:general|medio|americano|corto))\b/i.test(
+    script || "",
+  );
+}
+
+export type CoverageShot = { seconds: number; camera: string; action: string };
+
+/** When the script names no cameras, a long exchange becomes several shots that fit the beat. */
+export function coverageShots(input: {
+  summary: string;
+  camera: string;
+  seconds: number;
+  lines: number;
+  people: number;
+  names: string[];
+  script: string;
+  song: boolean;
+}): CoverageShot[] {
+  const seconds = Math.max(1, Math.round(input.seconds));
+  const blocking = thresholdBlocking(input.summary, input.names);
+  const withSpace = (action: string) => (blocking && !action.includes(blocking) ? `${blocking} ${action}` : action);
+  const camera = input.camera.trim() || "Eye level, medium shot";
+  const single: CoverageShot[] = [{ seconds, camera, action: withSpace(input.summary) }];
+  if (input.song && seconds > 3) {
+    const cuts = songCutSeconds(seconds);
+    return cuts.map((value, index) => ({
+      seconds: value,
+      camera: index === 0 ? camera : ["Close-up", "Wide shot", "Low angle", "High angle", "Insert"][index % 5],
+      action: withSpace(
+        index === 0
+          ? input.summary
+          : `${input.summary} A new action in a different situation. Do not repeat the previous gesture.`,
+      ),
+    }));
+  }
+  if (input.song || scriptAsksForCameras(input.script) || input.lines < 3 || seconds < 8) return single;
+  const count = Math.min(input.lines, Math.floor(seconds / 4), Math.ceil(input.lines / 2));
+  if (count < 2) return single;
+  const sizes = shareSeconds(seconds, count, 4);
+  let previous = "";
+  return sizes.map((value, index) => {
+    const camera = cameraForCoverage(index, input.summary, input.people, previous);
+    previous = camera;
+    const action =
+      index === 0
+        ? withSpace(`${input.summary} This shot holds only its own lines.`)
+        : withSpace(
+            "Cut to the person speaking. Same place and the same sides of the space. They say this shot's line. Everyone else stays where they are and listens. The earlier action already finished.",
+          );
+    return { seconds: value, camera, action };
+  });
 }
 
 function clauses(text: string) {

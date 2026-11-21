@@ -1,5 +1,6 @@
 import { fal } from "@fal-ai/client";
 import { getSecrets } from "./config";
+import { EDIT_BLOCKED_MESSAGE } from "./video-edit-prompt";
 import { readPublicFile } from "./assets";
 import { throwIfAborted } from "./abort";
 
@@ -112,6 +113,58 @@ export async function generateGptImage25Flare(options: {
   const url = firstFalImageUrl(result.data);
   if (!url) throw new Error("GPT Image 2.5 Flare did not return an image.");
   return url;
+}
+
+const FLUX_EDIT_VIDEO = "blackforestlabs/flux-3/edit-video";
+
+export function blockedEditMessage(error: unknown) {
+  const record = error && typeof error === "object" ? (error as { message?: string; status?: number; body?: unknown }) : {};
+  const body = typeof record.body === "string" ? record.body : JSON.stringify(record.body || "");
+  const blob = `${record.message || ""} ${body}`;
+  if (record.status === 422 || /content_policy_violation|content checker|flagged by a content|unprocessable entity/i.test(blob)) {
+    return EDIT_BLOCKED_MESSAGE;
+  }
+  return "";
+}
+
+export async function submitFluxEditVideo(prompt: string, videoUrl: string) {
+  configureFal();
+  try {
+    const submitted = await fal.queue.submit(FLUX_EDIT_VIDEO, {
+      input: {
+        prompt,
+        video_url: videoUrl,
+        safety_tolerance: 2,
+      },
+    });
+    const requestId = submitted.request_id;
+    if (!requestId) throw new Error("Couldn't start that edit.");
+    return requestId;
+  } catch (error) {
+    const blocked = blockedEditMessage(error);
+    if (blocked) throw new Error(blocked);
+    throw error;
+  }
+}
+
+export async function peekFluxEditVideo(requestId: string): Promise<{ status: "pending" | "done" | "fail"; url?: string; error?: string }> {
+  configureFal();
+  const status = await fal.queue.status(FLUX_EDIT_VIDEO, { requestId, logs: false });
+  const state = String((status as { status?: string }).status || "");
+  if (state === "COMPLETED") {
+    try {
+      const result = await fal.queue.result(FLUX_EDIT_VIDEO, { requestId });
+      const url = (result.data as { video?: { url?: string } } | undefined)?.video?.url || "";
+      if (!url) return { status: "fail", error: "Flux 3 did not return a video." };
+      return { status: "done", url };
+    } catch (error) {
+      const blocked = blockedEditMessage(error);
+      if (blocked) return { status: "fail", error: blocked };
+      throw error;
+    }
+  }
+  if (/fail|error/i.test(state)) return { status: "fail", error: "Couldn't generate that edit." };
+  return { status: "pending" };
 }
 
 export async function generateH3MaxReferenceVideo(options: {

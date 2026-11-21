@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { downloadToPublic, extensionFromUrl, readPublicFile, storeGeneratedFile } from "./assets";
-import { clipVideoBuffer, concatVideoBuffers, cutSpokenClip, replaceVideoAudio, tailVideoBuffer } from "./concat";
+import { clipVideoBuffer, concatVideoBuffers, cutVoiceClip, replaceVideoAudio, tailVideoBuffer } from "./concat";
 import { charactersPresent, continuityFlags, projectSeed } from "./continuity";
 import { assignScenePlaces, isJunkPlace, placeLabel, richerPlaceName, samePlace } from "./places";
 import { refineSeedancePrompt } from "./astra-prompt";
@@ -20,7 +20,8 @@ import { assignCharacterSourcePhotos, dropUnscriptedDialogue, isUnseenVoice, par
 import { abortableDelay, isAbortError, throwIfAborted } from "./abort";
 import { uploadFalBuffer } from "./fal";
 import { characterAnchorPrompt, characterLookFromPhotoPrompt, characterLookPrompt, characterLookRevisionPrompt, labeledReferencePrompt, locationPlatePrompt, narrationLines, narratorVoicePrompt, openingFrameCharacters, packedScenePrompt, sceneFramePrompt, type PromptRef } from "./style";
-import { balancePartSceneSeconds, clockBeatSeconds, exactFilmParts, fillPartSceneSeconds, fitPartsToBudget, fitSpokenScenes, packScenesIntoParts, sceneDurationFloor, sceneHasStory, sceneSpeechFloor, shouldGenerateOneShot, userTimedSeconds } from "./timing";
+import { clockBeatSeconds, exactFilmParts, fitPartsToBudget, fitSpokenScenes, packScenesIntoParts, sceneDurationFloor, sceneHasStory, sceneSpeechFloor, shouldGenerateOneShot } from "./timing";
+import { ensureSongWords, expandSongScenes } from "./song";
 import type { Batch, Character, Project, ReferenceAsset } from "./types";
 
 type StatusFn = (text: string) => void;
@@ -59,10 +60,10 @@ function isHttpUrl(value?: string) {
 }
 
 function isOpenRouterContent(value?: string) {
-  return Boolean(value && /openrouter\.ai\/api\/v1\/videos\//i.test(value));
+  return Boolean(value && /(?:openrouter\.ai\/api\/v1\/videos\/|api\.revana\.si\/v1\/generations\/)/i.test(value));
 }
 
-// OpenRouter content URLs need our API key, so Seedance cannot read them as references.
+// Provider content URLs need the account key, so Seedance cannot read them as references.
 async function publicVideoUrl(url: string) {
   if (!isOpenRouterContent(url)) return url;
   const buffer = await readPublicFile(url);
@@ -325,7 +326,8 @@ export function leadCharacters(project: Project) {
 }
 
 const ANCHOR_SECONDS = 4;
-const MAX_ANCHOR_VIDEOS = 7;
+// Seedance accepts 10 reference videos. Eight character clips still fit beside the narrator and the previous ending.
+const MAX_ANCHOR_VIDEOS = 10;
 const projectSaves = new Map<string, Promise<unknown>>();
 const projectSavers = new Map<string, (project: Project) => Promise<unknown>>();
 
@@ -612,35 +614,71 @@ function savedVoiceRefs(batch?: Batch) {
   return (batch?.voiceRefs || []).filter((item) => item.name.trim() && (item.remoteUrl || item.publicPath));
 }
 
+function laterPartMustHaveVideo(project: Project, batch: Batch) {
+  if (batch.faceRefsDropped || shouldGenerateOneShot(project.targetDurationSeconds, project.scenes)) return false;
+  const previous = previousStoryBatch(project, batch);
+  return Boolean(previous && durableVideoSrc(previous) && realisticProseCast(project));
+}
+
 async function ensureVoiceReference(project: Project, batch: Batch) {
   if (!realisticProseCast(project) || !previousStoryBatch(project, batch)) return;
   const earlier = [...project.batches].filter((item) => item.index < batch.index && durableVideoSrc(item));
   const plan = chooseVoiceSpans(
     peopleNeeded(project, batch),
-    earlier.map((part) => ({ index: part.index, voices: part.voiceCuts || part.seenContinuity || "" })),
+    earlier.map((part) => ({ index: part.index, voices: part.voiceCuts || part.seenContinuity || "", duration: part.duration || 0 })),
   );
-  if (!plan.length) return;
-  const key = createHash("sha256")
-    .update(plan.map((span) => `${span.partIndex}:${span.name}:${span.start.toFixed(2)}-${span.end.toFixed(2)}`).join("|"))
-    .digest("hex")
-    .slice(0, 20);
-  if (batch.voiceRefKey === key && savedVoiceRefs(batch).length === plan.length) return;
+  if (plan.length) {
+    const key = createHash("sha256")
+      .update(`voice-first|${plan.map((span) => `${span.partIndex}:${span.name}:${span.ranges.map((range) => `${range.start.toFixed(2)}-${range.end.toFixed(2)}`).join("+")}`).join("|")}`)
+      .digest("hex")
+      .slice(0, 20);
+    if (batch.voiceRefKey === key && savedVoiceRefs(batch).length === plan.length) return;
+    const refs: NonNullable<Batch["voiceRefs"]> = [];
+    for (const span of plan) {
+      const part = earlier.find((item) => item.index === span.partIndex);
+      const src = part ? durableVideoSrc(part) : "";
+      if (!src) continue;
+      const saved = await storeGeneratedFile({
+        project,
+        buffer: await cutVoiceClip(await readPublicFile(src), span.ranges),
+        relativeParts: [project.id, "voices", `part-${String(batch.index).padStart(2, "0")}-${slugify(span.name)}.mp4`],
+        contentType: "video/mp4",
+      });
+      refs.push({ name: span.name, publicPath: saved.publicPath, remoteUrl: saved.publicPath });
+    }
+    if (refs.length) {
+      batch.voiceRefs = refs;
+      batch.voiceRefKey = key;
+      batch.promptReady = false;
+      return;
+    }
+  }
+  await ensureFallbackVoiceReference(project, batch, earlier);
+}
+
+async function ensureFallbackVoiceReference(project: Project, batch: Batch, earlier: Batch[]) {
+  const previous = [...earlier].sort((left, right) => right.index - left.index)[0];
+  const src = previous ? durableVideoSrc(previous) : "";
+  if (!src) return;
+  const names = peopleNeeded(project, batch).slice(0, 8);
+  const targets = names.length ? names : ["Previous ending"];
+  const key = createHash("sha256").update(`voice-fallback|${src}|${targets.join("|")}`).digest("hex").slice(0, 20);
+  if (batch.voiceRefKey === key && savedVoiceRefs(batch).length === targets.length) return;
+  const clip = await tailVideoBuffer(await readPublicFile(src), REALISTIC_REFERENCE_FALLBACK_SECONDS);
   const refs: NonNullable<Batch["voiceRefs"]> = [];
-  for (const span of plan) {
-    const part = earlier.find((item) => item.index === span.partIndex);
-    const src = part ? durableVideoSrc(part) : "";
-    if (!src) continue;
+  for (const name of targets) {
     const saved = await storeGeneratedFile({
       project,
-      buffer: await cutSpokenClip(await readPublicFile(src), span.start, span.end),
-      relativeParts: [project.id, "voices", `part-${String(batch.index).padStart(2, "0")}-${slugify(span.name)}.mp4`],
+      buffer: clip,
+      relativeParts: [project.id, "voices", `part-${String(batch.index).padStart(2, "0")}-${slugify(name)}-fallback.mp4`],
       contentType: "video/mp4",
     });
-    refs.push({ name: span.name, publicPath: saved.publicPath, remoteUrl: saved.publicPath });
+    refs.push({ name, publicPath: saved.publicPath, remoteUrl: saved.publicPath });
   }
   if (!refs.length) return;
   batch.voiceRefs = refs;
   batch.voiceRefKey = key;
+  batch.promptReady = false;
 }
 
 function peopleNeeded(project: Project, batch: Batch) {
@@ -684,7 +722,7 @@ async function ensureSpeakingCuts(project: Project, batch: Batch) {
   if (!src) return;
   const names = speakersInPart(project, batch);
   const key = createHash("sha256")
-    .update(`${src}\nspeak-cuts-v1\n${names.join("|")}`)
+    .update(`${src}\nspeak-cuts-v2\n${names.join("|")}`)
     .digest("hex")
     .slice(0, 20);
   if (batch.voiceCutKey === key && batch.voiceCuts) return;
@@ -844,8 +882,12 @@ async function prepareStoryPrompt(project: Project, batch: Batch) {
   await ensureProductScenes(project);
   const previous = previousStoryBatch(project, batch);
   await ensureRenderedContinuity(project, previous, batch);
+  if (laterPartMustHaveVideo(project, batch)) await ensureVoiceReference(project, batch);
   const prompt = packedScenePrompt(project, batch.sceneIndexes, "", batch.duration);
   const { imageEntries, videoEntries } = await collectReferences(project, batch);
+  if (laterPartMustHaveVideo(project, batch) && !videoEntries.length) {
+    throw new Error("This part needs a reference video from the part before it.");
+  }
   const labeled = labeledReferencePrompt({
     images: imageEntries,
     videos: videoEntries,
@@ -886,7 +928,7 @@ async function stepStoryParts(project: Project): Promise<StepResult> {
       if (
         realisticProseCast(project) &&
         (!/\bthe same\b/i.test(batch.videoPrompt || "") ||
-          (savedVoiceRefs(batch).length > 0 && !/seen in @Video\d+/i.test(batch.videoPrompt || "")))
+          (savedVoiceRefs(batch).length > 0 && !/seen in @Video\d+|Match this face and this voice|short cut of the previous part/i.test(batch.videoPrompt || "")))
       ) {
         batch.promptReady = false;
       }
@@ -898,6 +940,10 @@ async function stepStoryParts(project: Project): Promise<StepResult> {
         console.warn("voice reference", project.id, batch.index, error instanceof Error ? error.message : error);
       }
       if (savedVoiceRefs(batch).length) await saveSoon(project);
+      if (durableVideoSrc(previous) && realisticProseCast(project) && !batch.faceRefsDropped && !savedVoiceRefs(batch).length) {
+        console.warn("reference video required", project.id, batch.index);
+        return { ready: false };
+      }
     }
     const hasVoiceRef = savedVoiceRefs(batch).length > 0;
     if (previous && !realisticProseCast(project) && !hasVoiceRef && !tailUrl(previous) && (previous.tailAttempts || 0) < 2) {
@@ -910,10 +956,20 @@ async function stepStoryParts(project: Project): Promise<StepResult> {
       await saveSoon(project);
       if (!tailUrl(previous)) return { ready: false };
     }
+    if (
+      project.song?.performance === "lipsync" &&
+      !realKieVideoTaskId(batch.kieVideoTaskId) &&
+      batch.kieVideoTaskId !== "pending" &&
+      batch.videoPrompt &&
+      (!/lip syncs the lyrics of @Audio1 from second/i.test(batch.videoPrompt) ||
+        /nobody lip syncs|Mouths stay closed|Do not speak a written line|Dialogue \(On-screen Lip-sync\)/i.test(batch.videoPrompt))
+    ) {
+      batch.promptReady = false;
+    }
     const handoffReady = savedVoiceRefs(batch).length
-      ? /at most 4 seconds/i.test(batch.videoPrompt || "")
+      ? /Match this face and this voice|short cut of the previous part|seen in @Video\d+/i.test(batch.videoPrompt || "")
       : realisticProseCast(project)
-        ? true
+        ? !laterPartMustHaveVideo(project, batch)
         : /last 5 seconds|short cut of the previous part/i.test(batch.videoPrompt || "");
     if (previous && !realKieVideoTaskId(batch.kieVideoTaskId) && batch.kieVideoTaskId !== "pending") {
       const prompt = batch.videoPrompt || "";
@@ -922,7 +978,8 @@ async function stepStoryParts(project: Project): Promise<StepResult> {
         .filter((scene) => Boolean(scene))
         .map((scene) => `${scene?.title || ""} ${scene?.location || ""} ${scene?.summary || ""}`)
         .join(" ");
-      if (!handoffReady || /@Audio2\b/.test(prompt)) batch.promptReady = false;
+      const strayAudio = /@Audio2\b/.test(prompt);
+      if (!handoffReady || strayAudio) batch.promptReady = false;
       const seen = previousSeenCard(project, batch.sceneIndexes);
       if (clothesShouldChange(seen, momentText) && !/Clothes have changed/i.test(prompt)) batch.promptReady = false;
       if (partKeepsCarriedProduct(project, batch.sceneIndexes) && !/\bthe product\b|@Image\d+/i.test(prompt)) {
@@ -1046,6 +1103,8 @@ export type ProduceState = "waiting" | "done" | "failed";
 
 // Prepares a new generation. Only projects started here are ever advanced by the worker.
 export async function startProduce(project: Project) {
+  if (project.song?.performance === "lipsync") await ensureSongWords(project);
+  if (project.song) expandSongScenes(project);
   planSeedanceBatches(project);
   project.keepGenerating = true;
   project.produceStartedAt = nowIso();
@@ -1679,9 +1738,10 @@ function dropUnusedPackshots(project: Project, entries: PromptRef[], sceneIndexe
       continue;
     }
     if (partKeepsCarriedProduct(project, sceneIndexes)) continue;
-    const needed =
-      scenes.some((scene) => shown.has(scene.index)) ||
-      texts.some((text) => partNeedsPackshot(project, "product", entry.kind === "product" ? entry.name : "", text));
+    const needed = project.productShownKey
+      ? scenes.some((scene) => shown.has(scene.index))
+      : scenes.some((scene) => shown.has(scene.index)) ||
+        texts.some((text) => partNeedsPackshot(project, "product", entry.kind === "product" ? entry.name : "", text));
     if (!needed) entries.splice(index, 1);
   }
 }
@@ -1693,11 +1753,12 @@ async function appendNeededPackshots(project: Project, entries: PromptRef[], sce
   const shown = new Set(project.productShownIndexes || []);
   const needed =
     scenes.some((scene) => shown.has(scene.index)) ||
-    scenes.some((scene) => {
-      const lines = (scene.dialogue || []).map((line) => line.line).join(" ");
-      const shots = (scene.shots || []).map((shot) => shot.action).join(" ");
-      return partNeedsPackshot(project, "product", "", `${scene.title || ""} ${scene.summary || ""} ${lines} ${shots}`);
-    });
+    (!project.productShownKey &&
+      scenes.some((scene) => {
+        const lines = (scene.dialogue || []).map((line) => line.line).join(" ");
+        const shots = (scene.shots || []).map((shot) => shot.action).join(" ");
+        return partNeedsPackshot(project, "product", "", `${scene.title || ""} ${scene.summary || ""} ${lines} ${shots}`);
+      }));
   if (!needed) return;
   for (const asset of project.references || []) {
     if (asset.kind !== "product" && asset.kind !== "logo") continue;
@@ -1808,19 +1869,13 @@ export function planSeedanceBatches(project: Project) {
     }
     fitSpokenScenes(project.scenes, target);
   }
-  const timed = project.scenes.map((scene) => ({
-    index: scene.index,
-    estimatedSeconds: scene.estimatedSeconds || 0,
-    floor: sceneSpeechFloor(scene),
-    lock: userTimedSeconds(scene.title, scene.estimatedSeconds) || (/end\s*card|tarjeta\s+final/i.test(`${scene.title} ${scene.summary}`) ? scene.estimatedSeconds : undefined),
-  }));
   const packed = project.song
     ? null
     : exactFilmParts(
         project.scenes.map((scene) => ({
           index: scene.index,
           estimatedSeconds: scene.estimatedSeconds || 0,
-          floor: sceneDurationFloor(scene),
+          floor: Math.min(sceneDurationFloor(scene), Math.max(1, scene.estimatedSeconds || 2)),
         })),
         target,
       );
@@ -1839,14 +1894,10 @@ export function planSeedanceBatches(project: Project) {
       );
   const bounded = project.song ? fitPartsToBudget(parts, target) : parts;
   if (project.song) {
-    const capped = balancePartSceneSeconds(timed, parts);
-    const filled = fillPartSceneSeconds(
-      timed.map((scene) => ({ ...scene, estimatedSeconds: capped.get(scene.index) || scene.estimatedSeconds })),
-      parts,
-    );
     project.scenes.forEach((scene) => {
-      const next = filled.get(scene.index);
-      if (next) scene.estimatedSeconds = next;
+      const seconds = Math.min(3, Math.max(2, Math.round(scene.estimatedSeconds || 3)));
+      scene.estimatedSeconds = seconds;
+      scene.shots = [{ seconds, camera: scene.camera || "Medium shot", action: scene.summary || "" }];
     });
   }
   const previous = project.batches;
@@ -1942,8 +1993,18 @@ async function submitStoryBatch(project: Project, batch: Batch, onStatus: Status
   onStatus("Generating your video…");
   await ensureProductImageNotes(project);
   await ensureProductScenes(project, abortSignal);
+  if (laterPartMustHaveVideo(project, batch)) await ensureVoiceReference(project, batch);
   if (!batch.promptReady) await prepareStoryPrompt(project, batch);
-  const { imageEntries, videoEntries } = await collectReferences(project, batch, abortSignal);
+  let { imageEntries, videoEntries } = await collectReferences(project, batch, abortSignal);
+  if (laterPartMustHaveVideo(project, batch) && !videoEntries.length) {
+    await ensureVoiceReference(project, batch);
+    batch.promptReady = false;
+    await prepareStoryPrompt(project, batch);
+    ({ imageEntries, videoEntries } = await collectReferences(project, batch, abortSignal));
+  }
+  if (laterPartMustHaveVideo(project, batch) && !videoEntries.length) {
+    throw new Error("This part needs a reference video from the part before it.");
+  }
   batch.continuityFlags = continuityFlags(project, batch.sceneIndexes);
   if (batch.continuityFlags.length) console.info("continuity", project.id, batch.index, batch.continuityFlags);
   batch.status = "generating_video";
@@ -1960,8 +2021,8 @@ async function submitStoryBatch(project: Project, batch: Batch, onStatus: Status
     aspectRatio: normalizeAspectRatio(project.aspectRatio),
     referenceImageUrls: imageEntries.map((item) => item.url),
     referenceVideoUrls: videoEntries.map((item) => item.url),
-    referenceAudioUrls: audioUrls.length ? audioUrls : undefined,
-    generateAudio: !project.song,
+    referenceAudioUrls: project.song && audioUrls.length ? audioUrls : undefined,
+    generateAudio: project.song ? project.song.performance === "lipsync" : true,
     resolution: "480p",
     provider: "kie",
     seed: projectSeed(project),
@@ -2119,7 +2180,15 @@ async function runGenerateBatchVideo(
     await ensureProductScenes(project, abortSignal);
     const previous = previousStoryBatch(project, batch);
     await ensureRenderedContinuity(project, previous, batch);
-    const { imageEntries, videoEntries } = await collectReferences(project, batch);
+    if (laterPartMustHaveVideo(project, batch)) await ensureVoiceReference(project, batch);
+    let { imageEntries, videoEntries } = await collectReferences(project, batch);
+    if (laterPartMustHaveVideo(project, batch) && !videoEntries.length) {
+      await ensureVoiceReference(project, batch);
+      ({ imageEntries, videoEntries } = await collectReferences(project, batch));
+    }
+    if (laterPartMustHaveVideo(project, batch) && !videoEntries.length) {
+      throw new Error("This part needs a reference video from the part before it.");
+    }
     const labeled = labeledReferencePrompt({
       images: imageEntries,
       videos: videoEntries,
@@ -2141,8 +2210,8 @@ async function runGenerateBatchVideo(
       aspectRatio: normalizeAspectRatio(project.aspectRatio),
       referenceImageUrls: imageEntries.map((item) => item.url),
       referenceVideoUrls: videoEntries.map((item) => item.url),
-      referenceAudioUrls: audioUrls,
-      generateAudio: project.song ? false : true,
+      referenceAudioUrls: project.song ? audioUrls : undefined,
+      generateAudio: project.song ? project.song.performance === "lipsync" : true,
       provider: "kie",
       resolution: "480p",
       seed: projectSeed(project),

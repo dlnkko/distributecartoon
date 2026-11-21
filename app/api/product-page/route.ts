@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { ensureReferenceSlots } from "@/lib/refs";
 import { productPageUrl, scrapeProductPage } from "@/lib/product-page";
 import { saveProject } from "@/lib/store";

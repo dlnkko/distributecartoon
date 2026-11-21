@@ -39,8 +39,23 @@ export async function activeMembership() {
   try {
     const supabase = await createUserClient();
     const { data, error } = await supabase.from("memberships").select("plan, status").in("status", ["active", "canceling", "completed"]).maybeSingle();
-    if (error) return null;
-    return data;
+    if (!error && data) return data;
+    const { getAuthUser } = await import("@/lib/auth");
+    const { teamOwnerIdsForEmail } = await import("@/lib/team");
+    const user = await getAuthUser();
+    const owners = user?.email ? await teamOwnerIdsForEmail(user.email) : [];
+    const client = admin();
+    if (!client) return null;
+    for (const ownerId of owners) {
+      const { data: shared } = await client
+        .from("memberships")
+        .select("plan, status")
+        .eq("user_id", ownerId)
+        .in("status", ["active", "canceling", "completed"])
+        .maybeSingle();
+      if (shared) return shared;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -228,6 +243,18 @@ export async function rememberCreditCheckout(userId: string, checkoutId: string,
 export async function applyWhopPurchase(userId: string, planId: string, paymentId: string, membershipId?: string) {
   const bought = planById(planId);
   if (!bought || !userId || !paymentId) return;
+  if (bought.kind === "seat") {
+    if (membershipId) {
+      const { grantSeatMembership } = await import("@/lib/team");
+      await grantSeatMembership(userId, membershipId);
+    }
+    return;
+  }
+  if (bought.kind === "edit") {
+    const { grantEditSeconds } = await import("@/lib/edit-seconds");
+    await grantEditSeconds(userId, paymentId, bought.seconds, membershipId);
+    return;
+  }
   if (bought.kind === "monthly") {
     const local = await localMembership(userId);
     if (local?.whop_membership_id !== membershipId || local?.plan !== bought.id) {
@@ -304,9 +331,20 @@ export async function syncWhopCredits(userId: string) {
 
     for (const item of memberships) {
       const metadata = item.metadata || {};
-      if (String(metadata.user_id || "") !== userId || !PAID_MEMBERSHIP.has(item.status)) continue;
+      if (String(metadata.user_id || "") !== userId) continue;
       const bought = planById(String(metadata.plan || "")) || planByWhop(item.plan_id);
-      if (!bought || !CREDIT_KINDS.has(bought.kind)) continue;
+      if (bought?.kind === "seat") {
+        const { grantSeatMembership, revokeSeatMembership } = await import("@/lib/team");
+        if (LIVE_MEMBERSHIP.has(item.status)) await grantSeatMembership(userId, item.id);
+        else if (item.status === "canceled" || item.status === "expired") await revokeSeatMembership(userId, item.id);
+        continue;
+      }
+      if (bought?.kind === "edit" && PAID_MEMBERSHIP.has(item.status)) {
+        const { grantEditSeconds } = await import("@/lib/edit-seconds");
+        await grantEditSeconds(userId, item.id, bought.seconds, item.id);
+        continue;
+      }
+      if (!PAID_MEMBERSHIP.has(item.status) || !bought || !CREDIT_KINDS.has(bought.kind)) continue;
       claimed.add(item.id);
       if (bought.kind === "monthly" && LIVE_MEMBERSHIP.has(item.status) && !savedMonthly) {
         savedMonthly = true;

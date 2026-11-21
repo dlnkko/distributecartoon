@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { DialogueLanguagePicker } from "@/components/DialogueLanguagePicker";
 import { DurationField } from "@/components/DurationField";
 import type { SavedProduct } from "@/lib/saved-products";
 import type { DialogueLanguage, Project } from "@/lib/types";
@@ -241,21 +242,15 @@ export function StoriesPanel({
         <div className="mt-4">
           <p className="text-sm font-medium">Language</p>
           <p className="mt-0.5 text-xs text-[var(--cf-muted)]">You choose this. The page suggestions follow it.</p>
-          <div className="mt-2 flex w-fit rounded-xl bg-black/[0.04] p-[3px]" role="group" aria-label="Story language">
-            {(["english", "spanish"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                aria-pressed={language === item}
-                onClick={() => {
-                  setLanguage(item);
-                  clearBrief();
-                }}
-                className={`min-h-9 rounded-lg px-4 text-sm capitalize ${language === item ? "bg-black/[0.06] text-[var(--cf-ink)]" : "text-[var(--cf-muted)]"}`}
-              >
-                {item}
-              </button>
-            ))}
+          <div className="mt-2">
+            <DialogueLanguagePicker
+              value={language}
+              onChange={(next) => {
+                if (next === language) return;
+                setLanguage(next);
+                clearBrief();
+              }}
+            />
           </div>
         </div>
         <button

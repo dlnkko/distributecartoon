@@ -92,7 +92,7 @@ export function MembershipPanel({ onClose }: { onClose: () => void }) {
 
         {loading ? <p className="mt-5 text-sm text-[var(--muted)]">Loading membership…</p> : null}
 
-        {!loading && !membership ? <p className="mt-5 text-sm text-[var(--muted)]">You don&apos;t have a membership.</p> : null}
+        {!loading && !membership ? <p className="mt-5 text-sm text-[var(--muted)]">Free trial: 90 seconds, once. A membership adds minutes every month.</p> : null}
 
         {!loading && membership ? (
           <dl className="mt-5 space-y-3 text-sm">

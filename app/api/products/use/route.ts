@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { ensureReferenceSlots, syncReferenceInclusion } from "@/lib/refs";
 import { applySavedProduct, clearProductSlot, savedProductFromRow } from "@/lib/saved-products";
 import { saveProject } from "@/lib/store";
@@ -27,13 +27,12 @@ export async function POST(request: Request) {
   const product = savedProductFromRow(data);
   ensureReferenceSlots(project);
   const products = project.references.filter((item) => item.kind === "product");
-  const selected = products.find((item) => item.savedProductId === product.id);
-  if (selected) {
-    clearProductSlot(selected);
+  const slot = products[0];
+  if (!slot) return NextResponse.json({ error: "Couldn't add that product." }, { status: 500 });
+  if (slot.savedProductId === product.id) {
+    clearProductSlot(slot);
   } else {
-    const open = products.find((item) => !item.savedProductId && !item.originalPublicPath && !item.originalRemoteUrl);
-    if (!open) return NextResponse.json({ error: "You can use up to 3 products." }, { status: 409 });
-    applySavedProduct(project, open, product);
+    applySavedProduct(project, slot, product);
   }
   syncReferenceInclusion(project);
   await saveProject(project);

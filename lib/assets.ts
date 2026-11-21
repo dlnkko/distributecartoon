@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createClient } from "@/lib/supabase/server";
 import { getSecrets } from "./config";
+import { revanaDownloadHeaders } from "./video-account";
 import { r2Ready, uploadToR2 } from "./r2";
 import { slugify } from "./ids";
 import type { Project } from "./types";
@@ -133,6 +134,8 @@ export async function storeGeneratedFile(options: {
 }
 
 function downloadHeaders(remoteUrl: string) {
+  const revana = revanaDownloadHeaders(remoteUrl);
+  if (revana) return revana;
   if (!/openrouter\.ai\/api\/v1\/videos\//i.test(remoteUrl)) return undefined;
   const { openrouterApiKey } = getSecrets();
   if (!openrouterApiKey) return undefined;

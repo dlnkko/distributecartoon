@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { DialogueLanguagePicker } from "@/components/DialogueLanguagePicker";
 import { DurationField } from "@/components/DurationField";
 import { CLONE_CHUNK_BYTES, CLONE_UPLOAD_MAX_BYTES } from "@/lib/clone-upload";
 import type { SavedProduct } from "@/lib/saved-products";
@@ -259,18 +260,9 @@ export function ClonePanel({
         </div>
         <div className="mt-4">
           <p className="text-sm font-medium">Language</p>
-          <div className="mt-2 flex w-fit rounded-xl bg-black/[0.04] p-[3px]" role="group" aria-label="Clone language">
-            {(["english", "spanish"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                aria-pressed={language === item}
-                onClick={() => setLanguage(item)}
-                className={`min-h-9 rounded-lg px-4 text-sm capitalize ${language === item ? "bg-black/[0.06] text-[var(--cf-ink)]" : "text-[var(--cf-muted)]"}`}
-              >
-                {item}
-              </button>
-            ))}
+          <p className="mt-0.5 text-xs text-[var(--cf-muted)]">The cloned story is written in this language.</p>
+          <div className="mt-2">
+            <DialogueLanguagePicker value={language} onChange={setLanguage} />
           </div>
         </div>
         <button

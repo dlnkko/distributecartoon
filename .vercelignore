@@ -1,0 +1,5 @@
+public/generated
+public/generated/**
+.agents
+skills-lock.json
+supabase/.temp

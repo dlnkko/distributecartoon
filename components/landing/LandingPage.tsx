@@ -20,9 +20,8 @@ import {
   WIDE_FILM,
   type Film,
 } from "@/components/landing/copy";
-import { startCheckout } from "@/components/landing/checkout";
 import { track } from "@/components/landing/track";
-import { LANDING_MINUTES } from "@/lib/plans";
+import { includedSeats, LANDING_MINUTES } from "@/lib/plans";
 
 const WRAP = "mx-auto w-full max-w-[44rem] px-5";
 const H2 = "text-[2.5rem] font-semibold leading-[1.02] tracking-[-0.035em] text-[#0c0c0c] sm:text-[3.5rem]";
@@ -50,7 +49,7 @@ export function LandingPage() {
   return (
     <main className={`lp min-h-screen overflow-x-clip bg-white text-[#0c0c0c] ${sticky ? "pb-24 md:pb-0" : ""}`}>
       <TopMarquee />
-      <header className="sticky top-0 z-40 border-b border-black/[0.06] bg-white/80 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-black/[0.06] bg-white">
         <div className="mx-auto flex h-14 w-full max-w-[44rem] items-center justify-between gap-3 px-5">
           <a href="#top" aria-label="Clickframes, back to top" className="flex items-center gap-2 text-[#0c0c0c]">
             <Mark className="h-7 w-7" />
@@ -64,11 +63,11 @@ export function LandingPage() {
               Log in
             </a>
             <a
-              href="/login"
+              href="#pricing"
               onClick={() => track("hero_cta_click", { place: "header" })}
               className="rounded-xl border border-black/10 bg-white px-3.5 py-2 text-sm font-semibold text-[#3d5afe] shadow-[0_2px_10px_rgba(61,90,254,0.12)]"
             >
-              Get started <span aria-hidden="true">→</span>
+              Start free trial <span aria-hidden="true">→</span>
             </a>
           </nav>
         </div>
@@ -87,7 +86,7 @@ export function LandingPage() {
       <Footer />
 
       {sticky ? (
-        <div className="fixed inset-x-0 bottom-0 z-[60] border-t border-black/10 bg-white/95 p-3 backdrop-blur md:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-[60] border-t border-black/10 bg-white p-3 md:hidden">
           <Cta place="sticky" className="w-full justify-center" />
         </div>
       ) : null}
@@ -100,7 +99,7 @@ function TopMarquee() {
   return (
     <a
       href="/login"
-      aria-label="Make your first drama ad: sign up now"
+      aria-label="Start your 90 second free trial"
       onClick={() => track("hero_cta_click", { place: "marquee" })}
       className="lp-bar block overflow-hidden py-2 text-white"
     >
@@ -140,10 +139,10 @@ function Chip({ children }: { children: ReactNode }) {
   );
 }
 
-function Cta({ place, label = HERO.cta, className = "" }: { place: string; label?: string; className?: string }) {
+function Cta({ place, label = HERO.cta, href = "/login", className = "" }: { place: string; label?: string; href?: string; className?: string }) {
   return (
     <a
-      href="/login"
+      href={href}
       onClick={() => track("hero_cta_click", { place })}
       className={`btn-primary lp-cta gap-3 rounded-2xl py-2 pl-5 pr-2 text-[1.0625rem] font-bold tracking-[-0.02em] text-white ${className}`}
     >
@@ -207,7 +206,7 @@ function Hero() {
           </h1>
           <p className={`${SUB} mx-auto mt-6 max-w-[34rem]`}>
             Paste your product page. Clickframes writes the story, locks the characters and directs the{" "}
-            <Chip>first take</Chip>. A drama ad people <Chip>watch to the end</Chip>, ready for{" "}
+            <Chip>whole ad</Chip>. A drama ad people <Chip>watch to the end</Chip>, ready for{" "}
             <Chip>Meta Ads</Chip>, <Chip>Reels</Chip> and <Chip>TikTok</Chip>.
           </p>
           <div className="mt-6 flex items-center justify-center -space-x-2">
@@ -222,7 +221,7 @@ function Hero() {
           </div>
           <p className="mt-2 text-xs text-[#6b7079]">Every ad on this page was one-shotted · No editors, no reshoots</p>
           <div className="mt-7 flex justify-center">
-            <Cta place="hero" />
+            <Cta place="hero" href="#pricing" />
           </div>
           <p className="mt-3 text-[13px] text-[#6b7079]">{HERO.trust}</p>
         </Reveal>
@@ -257,10 +256,10 @@ function PhoneShowcase() {
                 ))}
               </ol>
             </div>
-            <div className="relative mx-auto flex w-full max-w-[26rem] items-start justify-center gap-4 pb-16 pt-4">
-              <Phone film={first} className="w-[46%]" eager />
-              <Phone film={second} className="mt-14 w-[46%]" />
-              <span className="absolute -left-2 top-10 z-10 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0c0c0c] shadow-[0_8px_20px_-8px_rgba(12,12,12,0.25)]">
+            <div className="relative mx-auto flex w-full max-w-[22rem] items-start justify-center gap-3 px-2 pb-12 pt-4 sm:max-w-[26rem] sm:gap-4 sm:pb-16">
+              <Phone film={first} className="w-[54%] sm:w-[46%]" />
+              <Phone film={second} className="mt-8 w-[40%] sm:mt-14 sm:w-[46%]" />
+              <span className="absolute left-1 top-8 z-10 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0c0c0c] shadow-[0_8px_20px_-8px_rgba(12,12,12,0.25)] sm:top-10">
                 <span className="text-[#ff3d8b]">●</span> 0:02 · the problem
               </span>
               <span className="absolute bottom-6 right-0 z-10 rounded-full bg-[#3d5afe] px-3 py-1.5 text-[11px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(61,90,254,0.6)]">
@@ -274,12 +273,24 @@ function PhoneShowcase() {
   );
 }
 
-function Phone({ film, className, eager = false }: { film: Film; className: string; eager?: boolean }) {
+function Phone({ film, className }: { film: Film; className: string; eager?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLVideoElement>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) setReady(true);
+    }, { rootMargin: "160px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const video = ref.current;
-    if (!video) return;
+    if (!video || !ready) return;
     video.muted = true;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const observer = new IntersectionObserver(
@@ -287,15 +298,18 @@ function Phone({ film, className, eager = false }: { film: Film; className: stri
         if (entry?.isIntersecting) void video.play().catch(() => undefined);
         else video.pause();
       },
-      { threshold: 0.2 },
+      { threshold: 0.35 },
     );
     observer.observe(video);
     return () => observer.disconnect();
-  }, []);
+  }, [ready]);
 
   return (
-    <div className={`relative aspect-[9/19] shrink-0 rounded-[2.1rem] bg-[#16171a] p-[5px] shadow-[0_30px_60px_-20px_rgba(0,0,0,0.45)] ring-1 ring-black/20 ${className}`}>
+    <div ref={box} className={`relative aspect-[9/19] shrink-0 rounded-[2.1rem] bg-[#16171a] p-[5px] shadow-[0_30px_60px_-20px_rgba(0,0,0,0.45)] ring-1 ring-black/20 ${className}`}>
       <div className="relative h-full w-full overflow-hidden rounded-[1.75rem] bg-black">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={film.poster} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        {ready ? (
         <video
           ref={ref}
           className="absolute inset-0 h-full w-full object-cover"
@@ -303,11 +317,12 @@ function Phone({ film, className, eager = false }: { film: Film; className: stri
           muted
           loop
           playsInline
-          preload={eager ? "auto" : "metadata"}
+          preload="metadata"
           aria-label={film.title}
         >
           <source src={film.mp4} type="video/mp4" />
         </video>
+        ) : null}
         <div className="absolute left-1/2 top-2 h-[18px] w-[34%] -translate-x-1/2 rounded-full bg-black" />
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-3 pb-3 pt-10 text-left">
           <p className="text-[11px] font-semibold text-white">{film.title}</p>
@@ -504,7 +519,7 @@ function ControlRoom() {
             ))}
           </ul>
           <p className="mt-4 text-xs leading-relaxed text-[#6b7079]">
-            Runs on <Chip>Seedance 2.5</Chip> through <Chip>KIE</Chip>. KIE bills your own key directly.
+            Runs on <Chip>Seedance 2.5</Chip> through your own <Chip>KIE</Chip> or <Chip>Revana</Chip> API key. That key bills your account directly.
           </p>
         </Reveal>
       </div>
@@ -529,6 +544,46 @@ function Code({ line }: { line: string }) {
   );
 }
 
+function WideFilm() {
+  const box = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLVideoElement>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) setReady(true);
+    }, { rootMargin: "200px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !ready) return;
+    video.muted = true;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    void video.play().catch(() => undefined);
+  }, [ready]);
+
+  return (
+    <div ref={box} className="relative mt-10 overflow-hidden rounded-[1.5rem] border border-black/[0.06] bg-black">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={WIDE_FILM.poster} alt="" className="aspect-video w-full object-cover" />
+      {ready ? (
+        <video ref={ref} className="absolute inset-0 aspect-video h-full w-full object-cover" poster={WIDE_FILM.poster} muted loop playsInline preload="metadata" aria-label={WIDE_FILM.title}>
+          <source src={WIDE_FILM.mp4} type="video/mp4" />
+        </video>
+      ) : null}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-5 pb-4 pt-12">
+        <p className="text-sm font-semibold text-white">{WIDE_FILM.title} · 16:9</p>
+        <p className="text-xs text-white/75">{WIDE_FILM.text}</p>
+      </div>
+    </div>
+  );
+}
+
 function Feeds() {
   const dearest = Math.max(...RENDER_COMPARE.map((row) => row.price));
   return (
@@ -545,15 +600,7 @@ function Feeds() {
         text="Run it paid, post it organic. Each feed has its own audience, so ship the same story everywhere and let the numbers pick the winner."
       />
       <Reveal>
-        <div className="relative mt-10 overflow-hidden rounded-[1.5rem] border border-black/[0.06] bg-black">
-          <video className="aspect-video w-full object-cover" poster={WIDE_FILM.poster} muted loop playsInline autoPlay preload="metadata" aria-label={WIDE_FILM.title}>
-            <source src={WIDE_FILM.mp4} type="video/mp4" />
-          </video>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-5 pb-4 pt-12">
-            <p className="text-sm font-semibold text-white">{WIDE_FILM.title} · 16:9</p>
-            <p className="text-xs text-white/75">{WIDE_FILM.text}</p>
-          </div>
-        </div>
+        <WideFilm />
       </Reveal>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         {FEEDS.map((feed, index) => (
@@ -574,7 +621,7 @@ function Feeds() {
             Not the markup.
           </h3>
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#3f434b]">
-            Credit platforms resell the same video models at their own price, and every take you throw away costs the same as a good one. Clickframes renders on <Chip>your own KIE key</Chip> at the model&apos;s price. You pay us only for the direction that makes the first take the ad.
+            Credit platforms resell the same video models at their own price, and every take you throw away costs the same as a good one. Clickframes renders on <Chip>your own API key</Chip>, on KIE or Revana, at the model&apos;s price. You pay us only for the direction that makes the first take the ad.
           </p>
           <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6b7079]">A 5-minute film, one pass</p>
           <div className="mt-3 grid gap-3 md:grid-cols-3">
@@ -605,6 +652,8 @@ function money(price: number) {
 function Pricing() {
   const [index, setIndex] = useState(0);
   const pick = LANDING_MINUTES[index] || LANDING_MINUTES[0];
+  const seats = includedSeats(pick.id);
+  const seatLine = seats === 1 ? "1 seat included" : `${seats} seats included`;
 
   function choose(next: number) {
     setIndex(next);
@@ -614,18 +663,19 @@ function Pricing() {
 
   return (
     <section id="pricing" className={`${WRAP} scroll-mt-20 pt-32 md:max-w-[56rem]`}>
-      <SectionHead pill="Pricing" title="Your next winning ad." text="The full workflow, every month. The render stays on your KIE key, at the model's price." />
+      <SectionHead pill="Pricing" title="Your next winning ad." text="Every plan includes a 90 second free trial. No card. The video runs on your own KIE or Revana API key." />
       <div className="mt-12 grid gap-10 md:grid-cols-[1.05fr_1fr] md:items-center">
         <Reveal>
           <article className="lp-plan rounded-[1.6rem] border border-[#3d5afe]/30 p-6 shadow-[0_30px_60px_-30px_rgba(61,90,254,0.5)]">
             <div className="flex items-center gap-2">
-              <h3 className="font-semibold">Clickframes membership</h3>
+              <h3 className="font-semibold">Clickframes</h3>
               <span className="rounded-md bg-[#3d5afe] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">For brands</span>
             </div>
             <div className="mt-5 flex items-end justify-between gap-4">
               <div>
                 <p className="text-[2.6rem] font-semibold leading-none tracking-[-0.04em]">{pick.minutes} min</p>
                 <p className="mt-1 text-xs text-[#6b7079]">of finished video each month</p>
+                <p className="mt-1 text-xs font-medium text-[#0c0c0c]">{seatLine}</p>
               </div>
               <div className="text-right">
                 <p className="text-[2.6rem] font-semibold leading-none tracking-[-0.04em] tabular-nums">{money(pick.price)}</p>
@@ -646,22 +696,30 @@ function Pricing() {
                   >
                     <span className="block text-lg font-semibold tabular-nums">{plan.minutes}</span>
                     <span className="block text-[10px] uppercase tracking-[0.12em] opacity-80">min</span>
+                    <span className="mt-1 block text-[10px] font-medium opacity-80">
+                      {includedSeats(plan.id) === 1 ? "1 seat" : `${includedSeats(plan.id)} seats`}
+                    </span>
                   </button>
                 );
               })}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                track("membership_checkout_click", { minutes: String(pick.minutes), price: String(pick.price) });
-                void startCheckout(pick.id).catch(() => undefined);
-              }}
+            <a
+              href="/login"
+              onClick={() => track("hero_cta_click", { place: "pricing_trial", minutes: String(pick.minutes) })}
               className="btn-primary lp-cta mt-6 w-full justify-center gap-2 rounded-2xl py-3.5 text-base! font-bold! text-white"
             >
-              Get this membership <span aria-hidden="true">→</span>
-            </button>
-            <p className="mt-2 text-center text-xs text-[#6b7079]">Instant access · You own every ad</p>
+              Start your 90 second free trial <span aria-hidden="true">→</span>
+            </a>
+            <p className="mt-2 text-center text-xs text-[#6b7079]">No card required</p>
             <ul className="mt-5 space-y-2 rounded-xl bg-white/70 p-4 text-sm text-[#3f434b] ring-1 ring-black/[0.05]">
+              <li className="flex gap-2.5">
+                <span aria-hidden="true" className="text-[#3d5afe]">✓</span>
+                90 second free trial, once
+              </li>
+              <li className="flex gap-2.5">
+                <span aria-hidden="true" className="text-[#3d5afe]">✓</span>
+                {seatLine}
+              </li>
               {INCLUDED.map((item) => (
                 <li key={item} className="flex gap-2.5">
                   <span aria-hidden="true" className="text-[#3d5afe]">✓</span>
@@ -680,10 +738,10 @@ function Pricing() {
             {[
               { title: "Paste your product page", text: "Or write the idea the way you would tell a friend." },
               { title: "Approve the story", text: "Pain, audience and person. Swap any of them in one click." },
-              { title: "Render on your KIE key", text: "About 10 minutes. The first take is the ad, or 90% of it." },
-            ].map((item, index) => (
+              { title: "Render on your API key", text: "KIE or Revana. About 10 minutes. The first take is the ad, or 90% of it." },
+            ].map((item, step) => (
               <li key={item.title} className="flex gap-4 py-4">
-                <span className="text-sm tabular-nums text-[#b3b7bf]">{String(index + 1).padStart(2, "0")}</span>
+                <span className="text-sm tabular-nums text-[#b3b7bf]">{String(step + 1).padStart(2, "0")}</span>
                 <div>
                   <p className="text-sm font-semibold">{item.title}</p>
                   <p className="mt-0.5 text-sm text-[#6b7079]">{item.text}</p>
@@ -692,9 +750,9 @@ function Pricing() {
             ))}
           </ol>
           <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[#6b7079]">
-            <span>⚡ Instant access</span>
-            <span>🔑 Your own KIE key</span>
-            <span>🔒 Secure checkout</span>
+            <span>⚡ 90 second free trial</span>
+            <span>🔑 Your KIE or Revana key</span>
+            <span>🔒 You own every ad</span>
           </div>
         </Reveal>
       </div>
@@ -911,7 +969,7 @@ function FinalCta() {
         <div className="mt-8 flex justify-center">
           <Cta place="final" />
         </div>
-        <p className="mt-3 text-[13px] text-[#6b7079]">About 10 minutes · Your own KIE key · You own every ad</p>
+        <p className="mt-3 text-[13px] text-[#6b7079]">No card required · 90 seconds of video · Your KIE or Revana key</p>
       </Reveal>
     </section>
   );

@@ -75,6 +75,7 @@ async function saveText(request: Request, userId: string) {
     useNotes?: string;
     whenNotes?: string;
     extraContext?: string;
+    isApp?: boolean;
     photoPaths?: unknown;
     videoPaths?: unknown;
   };
@@ -86,6 +87,7 @@ async function saveText(request: Request, userId: string) {
   const useNotes = String(body.useNotes ?? current?.useNotes ?? "").replace(/\s+/g, " ").trim().slice(0, 2000);
   const whenNotes = String(body.whenNotes ?? current?.whenNotes ?? "").replace(/\s+/g, " ").trim().slice(0, 2000);
   const extraContext = String(body.extraContext ?? current?.extraContext ?? "").replace(/\s+/g, " ").trim().slice(0, 2000);
+  const isApp = typeof body.isApp === "boolean" ? body.isApp : Boolean(current?.isApp);
   const rawUrl = String(body.pageUrl ?? current?.pageUrl ?? "").trim();
   let pageUrl = current?.pageUrl || "";
   let pageContext = current?.pageContext || "";
@@ -108,6 +110,7 @@ async function saveText(request: Request, userId: string) {
     use_notes: useNotes,
     when_notes: whenNotes,
     extra_context: extraContext,
+    is_app: isApp,
     ...mediaColumns(photos, videos),
   };
   const { data, error } = await supabase.from("saved_products").upsert(row).select("*").single();
@@ -128,7 +131,7 @@ async function saveFile(request: Request, userId: string) {
   let videos = [...current.videos];
   if (kind === "image") {
     if (photos.length >= MAX_PRODUCT_PHOTOS) {
-      return NextResponse.json({ error: "You can add up to 5 photos." }, { status: 422 });
+      return NextResponse.json({ error: current.isApp ? "You can add up to 5 screens." : "You can add up to 5 photos." }, { status: 422 });
     }
     const mime = normalizeImageMime(file.type, file.name);
     if (!IMAGE_TYPES.has(mime)) return NextResponse.json({ error: "Use a JPG, PNG, WEBP, or GIF photo." }, { status: 422 });
@@ -144,7 +147,7 @@ async function saveFile(request: Request, userId: string) {
     });
     let note = "";
     try {
-      note = await describeProductImage(buffer, mime);
+      note = await describeProductImage(buffer, mime, current.isApp);
     } catch (error) {
       console.warn("saved product photo", error instanceof Error ? error.message : error);
     }

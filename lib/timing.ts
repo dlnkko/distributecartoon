@@ -34,22 +34,52 @@ function statedSeconds(amount: string, unit: string) {
   return clampTotalDuration(seconds);
 }
 
+/** The last clock when the script already cuts the film, such as 0:00-0:05 through 0:55-1:00. */
+function timelineEnd(text: string) {
+  const ranges = [...(text || "").matchAll(/(\d{1,2}:\d{2})\s*(?:to|–|—|-)\s*(\d{1,2}:\d{2})/gi)];
+  if (ranges.length < 2) return undefined;
+  let end = 0;
+  let counted = 0;
+  for (const match of ranges) {
+    const start = clockToSeconds(match[1]);
+    const stop = clockToSeconds(match[2]);
+    if (start == null || stop == null || stop <= start || stop - start > 180) continue;
+    counted += 1;
+    if (stop > end) end = stop;
+  }
+  if (counted >= 2 && end >= 8 && end <= 500) return end;
+  return undefined;
+}
+
+function shotBlocks(text: string) {
+  const rows = (text || "").split(/\n/);
+  const blocks: string[] = [];
+  let current: string[] | null = null;
+  const heading = /^\s*(?:shot|scene|escena)\s+\d+\b|^\s*(?:INT|EXT|I\/E)\b/i;
+  for (const row of rows) {
+    if (heading.test(row.trim())) {
+      if (current) blocks.push(current.join("\n"));
+      current = [row];
+    } else if (current) current.push(row);
+  }
+  if (current) blocks.push(current.join("\n"));
+  return blocks;
+}
+
+/** Time to say the lines. The picture during a line is inside this time. A very short line still gets a beat. */
+function exactSpeechSeconds(script: string) {
+  return scriptSpokenLines(script).reduce((sum, line) => {
+    const words = spokenUnitCount(line);
+    if (!words) return sum;
+    return sum + Math.max(1.2, words / 2.5);
+  }, 0);
+}
+
 /** The length the script itself asks for. A time inside the story, such as an 8 minute run, does not count. */
 export function scriptAskedDuration(text: string): number | undefined {
   if (!text?.trim()) return undefined;
-  const ranges = [...text.matchAll(/(\d{1,2}:\d{2})\s*(?:to|–|—|-)\s*(\d{1,2}:\d{2})/gi)];
-  if (ranges.length >= 2) {
-    let end = 0;
-    let counted = 0;
-    for (const match of ranges) {
-      const start = clockToSeconds(match[1]);
-      const stop = clockToSeconds(match[2]);
-      if (start == null || stop == null || stop <= start || stop - start > 180) continue;
-      counted += 1;
-      if (stop > end) end = stop;
-    }
-    if (counted >= 2 && end >= 8 && end <= 500) return clampTotalDuration(end);
-  }
+  const timeline = timelineEnd(text);
+  if (timeline) return clampTotalDuration(timeline);
 
   const labeled = text.match(
     /(?:^|[\n.])\s*(?:duration|duraci[oó]n|runtime|length|total(?:\s+time)?)\s*[:\-–]?\s*(\d+(?:\.\d+)?)\s*(seconds?|secs?|segundos?|s|minutes?|mins?|minutos?|min)\b/i,
@@ -96,12 +126,171 @@ export function scriptAskedDuration(text: string): number | undefined {
   return undefined;
 }
 
+function durationLineSeconds(text: string) {
+  const match = (text || "").match(/^\s*DURATION:\s*(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|minutos?|min)\b/im);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return undefined;
+  const seconds = /min/i.test(match[2]) ? amount * 60 : amount;
+  return clampTotalDuration(seconds);
+}
+
+/**
+ * The picture plays during the line. About 1.5s per shot is the part that lands after the line.
+ * A shot with no line is the whole picture, about 3s.
+ * A timed cut that is tighter than that gets those 1.5s on top. A cut that already has the room stays.
+ */
+export function recommendedStorySeconds(screenplay: string, source = "") {
+  const basis = exactSpeechSeconds(source) >= 8 ? source : screenplay;
+  const speech = exactSpeechSeconds(basis);
+  const blocks = shotBlocks(basis);
+  let dialogueShots = 0;
+  let silentShots = 0;
+  for (const block of blocks) {
+    if (scriptSpokenLines(block).length) dialogueShots += 1;
+    else silentShots += 1;
+  }
+  if (!blocks.length && speech > 0) dialogueShots = 1;
+  const clock = timelineEnd(source) || timelineEnd(screenplay);
+  const asked = scriptAskedDuration(source);
+  const clocksOnly = Boolean(clock && asked === clampTotalDuration(clock));
+  if (asked && !clocksOnly && (speech <= 0 || asked + 12 >= speech)) return clampTotalDuration(Math.ceil(asked));
+  const needed = speech + silentShots * 3 + dialogueShots * 1.5;
+  let seconds = needed;
+  if (clock) seconds = clock >= needed ? clock : clock + dialogueShots * 1.5;
+  if (speech > seconds) seconds = speech;
+  if (seconds > 0) return clampTotalDuration(Math.ceil(seconds));
+  const stated = durationLineSeconds(screenplay);
+  if (stated) return stated;
+  return clampTotalDuration(30);
+}
+
+export function spokenUnitCount(line: string) {
+  const text = (line || "").trim();
+  const marks = text.match(/[\u3040-\u30ff\u3400-\u9fff]/g)?.length || 0;
+  const words = text.replace(/[\u3040-\u30ff\u3400-\u9fff]/g, " ").split(/\s+/).filter(Boolean).length;
+  return words + Math.round(marks / 2);
+}
+
 export function estimateDialogueSeconds(line: string): number {
-  const words = (line || "").trim().split(/\s+/).filter(Boolean).length;
+  const words = spokenUnitCount(line);
   if (!words) return 0;
   const spoken = words / 4 + 0.25;
   if (words <= 8) return Math.max(3, Math.min(5, spoken));
   return Math.min(5, Math.max(3, Math.round(spoken * 10) / 10));
+}
+
+const CUE_WORD =
+  /^(?:hook|reverse|insert|close-up|closeup|wide|medium|dolly|mirror|dawn|time-lapse|timelapse|super|caption|beat|int|ext|quick|two-shot|scene|escena|act|acto|week|day|night|fade|cut|end|title|morning|afternoon|later|continuous)$/i;
+
+function isCharacterCue(line: string) {
+  const name = line.replace(/\([^)]*\)/g, " ").replace(/:$/, "").replace(/\s+/g, " ").trim();
+  if (!name || name !== name.toUpperCase() || /[.!?]/.test(name)) return false;
+  const leftover = line.replace(/\([^)]*\)/g, " ").replace(/:/g, " ").replace(name, "").replace(/\s+/g, "");
+  if (leftover) return false;
+  const words = name.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 3) return false;
+  if (words.some((word) => CUE_WORD.test(word))) return false;
+  return words.every((word) => /^[A-Z][A-Z'’.-]*$/.test(word));
+}
+
+function endsSpeech(line: string) {
+  const text = line.trim().replace(/["']+$/g, "");
+  if (/(?:\.{3}|…)\s*$/.test(text)) return false;
+  return /[.!?]$/.test(text);
+}
+
+/** Spoken lines a screenplay or quoted script already wrote. Action and character cues stay out. */
+export function scriptSpokenLines(script: string) {
+  const rows = (script || "").split(/\n/);
+  const blocks: string[] = [];
+  let hearing = false;
+  let buffer = "";
+  const flush = () => {
+    const text = buffer.replace(/\s+/g, " ").trim();
+    buffer = "";
+    if (text) blocks.push(text);
+  };
+  for (const raw of rows) {
+    const line = raw.trim();
+    if (!line) {
+      if (hearing) flush();
+      hearing = false;
+      continue;
+    }
+    if (/^UNUSED\b/i.test(line)) {
+      if (hearing) flush();
+      break;
+    }
+    if (/^(?:INT|EXT|I\/E)\b/i.test(line) || /^(?:scene|escena|act|acto)\s+\d+\b/i.test(line)) {
+      if (hearing) flush();
+      hearing = false;
+      continue;
+    }
+    if (/^\([^)]*\)$/.test(line)) continue;
+    if (isCharacterCue(line)) {
+      if (hearing) flush();
+      hearing = true;
+      continue;
+    }
+    if (hearing) buffer = buffer ? `${buffer} ${line}` : line;
+  }
+  if (buffer) flush();
+  const merged: string[] = [];
+  for (const block of blocks) {
+    const prev = merged[merged.length - 1];
+    if (prev && !endsSpeech(prev)) merged[merged.length - 1] = `${prev} ${block}`.replace(/\s+/g, " ");
+    else merged.push(block);
+  }
+  if (merged.length >= 2) return merged;
+  const quoted = [...(script || "").matchAll(/[“"]([^”"\n]{2,400})[”"]/g)]
+    .map((match) => match[1].replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return quoted.length >= 2 ? quoted : merged;
+}
+
+/** How long the written lines take to say, at a normal pace. A line still needs a beat. */
+function lineFitSeconds(line: string) {
+  const words = spokenUnitCount(line);
+  if (!words) return 0;
+  return Math.max(2.5, words / 2.5);
+}
+
+export function scriptSpokenSeconds(script: string) {
+  return scriptSpokenLines(script).reduce((sum, line) => sum + lineFitSeconds(line), 0);
+}
+
+/**
+ * True only when the lines already written cannot be said inside the video.
+ * A short note, a concept, or a script that fits stays false.
+ */
+export function scriptExceedsDuration(script: string, seconds: number) {
+  const target = Math.round(Number(seconds));
+  if (!script?.trim() || !Number.isFinite(target) || target < 8) return false;
+  const lines = scriptSpokenLines(script);
+  if (lines.length < 6) return false;
+  return scriptSpokenSeconds(script) > target + 12;
+}
+
+export function videoLengthPhrase(seconds: number) {
+  const total = Math.max(0, Math.round(seconds));
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  if (minutes <= 0) return total === 1 ? "1-second" : `${total}-second`;
+  const minute = minutes === 1 ? "1-minute" : `${minutes}-minute`;
+  if (rest === 0) return minute;
+  const second = rest === 1 ? "1-second" : `${rest}-second`;
+  return `${minute} ${second}`;
+}
+
+export function scriptTooLongMessage(seconds: number) {
+  const phrase = videoLengthPhrase(seconds);
+  const article = /^(?:8|11|18)/.test(phrase) ? "an" : "a";
+  return `This script is too long for ${article} ${phrase} video. Try to make it shorter.`;
+}
+
+export function isScriptTooLongMessage(text: string) {
+  return /^This script is too long for an? .+ video\. Try to make it shorter\.$/.test(text || "");
 }
 
 export function estimateActionSeconds(summary: string): number {
@@ -126,19 +315,9 @@ export function sceneDurationFloor(scene: Pick<Scene, "dialogue">) {
   return Math.max(3, Math.round(sceneSpeechFloor(scene)));
 }
 
-/** Lines that can be said in full inside these seconds. A line that does not fit is left out. */
-export function linesThatFit<T extends { line?: string }>(lines: T[], seconds: number): T[] {
-  const kept: T[] = [];
-  let used = 0;
-  for (const line of lines) {
-    const said = (line.line || "").trim();
-    if (!said) continue;
-    const need = estimateDialogueSeconds(said);
-    if (used + need > seconds + 0.35) break;
-    kept.push(line);
-    used += need;
-  }
-  return kept;
+/** Every written line stays. The scene's seconds are shared by those lines. */
+export function linesThatFit<T extends { line?: string }>(lines: T[], _seconds: number): T[] {
+  return lines.filter((line) => (line.line || "").trim());
 }
 
 function spokenLines<T extends { dialogue?: Array<{ line?: string }> }>(scene: T) {
@@ -146,46 +325,26 @@ function spokenLines<T extends { dialogue?: Array<{ line?: string }> }>(scene: T
 }
 
 /**
- * A scene keeps enough seconds to finish the lines it still has.
- * When raising those scenes makes the film longer than its target, extra lines come off until what remains can be said in full.
+ * Every spoken line stays. The chosen length is shared across the scenes.
+ * A scene with more words keeps more of that time. Pauses shrink so the lines still fit.
  */
 export function fitSpokenScenes<T extends { summary?: string; dialogue?: Array<{ line?: string }>; estimatedSeconds?: number }>(
   scenes: T[],
   targetSeconds: number,
 ) {
   const target = Math.max(4, Math.round(targetSeconds));
-  const speechFloorOf = (scene: T) => {
+  if (!scenes.length) return;
+  const weightOf = (scene: T) => {
     const lines = spokenLines(scene);
     if (!lines.length) return 2;
-    return sceneSpeechFloor({ dialogue: lines.map((line) => ({ speaker: "", line: line.line || "" })) });
+    const talk = lines.reduce((sum, line) => sum + Math.max(1.5, spokenUnitCount(line.line || "") / 3.2), 0);
+    return Math.max(2, talk);
   };
-  for (const scene of scenes) {
-    const floor = speechFloorOf(scene);
-    if ((scene.estimatedSeconds || 0) < floor) scene.estimatedSeconds = floor;
-  }
-  let guard = 0;
-  while (scenes.reduce((sum, scene) => sum + (scene.estimatedSeconds || 0), 0) > target + 0.05 && guard < 800) {
-    guard += 1;
-    const loose = scenes.filter((scene) => (scene.estimatedSeconds || 0) > speechFloorOf(scene) + 0.05);
-    if (loose.length) {
-      loose.sort((a, b) => (b.estimatedSeconds || 0) - speechFloorOf(b) - ((a.estimatedSeconds || 0) - speechFloorOf(a)));
-      const donor = loose[0];
-      donor.estimatedSeconds = Math.max(speechFloorOf(donor), (donor.estimatedSeconds || 0) - 1);
-      continue;
-    }
-    const talky = scenes.filter((scene) => spokenLines(scene).length > 1);
-    const pool = talky.length ? talky : scenes.filter((scene) => spokenLines(scene).length > 0);
-    if (!pool.length) break;
-    pool.sort((a, b) => spokenLines(b).length - spokenLines(a).length);
-    const victim = pool[0];
-    victim.dialogue = (victim.dialogue || []).slice(0, -1);
-    const floor = speechFloorOf(victim);
-    victim.estimatedSeconds = Math.max(floor, (victim.estimatedSeconds || floor) - 3);
-  }
-  for (const scene of scenes) {
-    const floor = speechFloorOf(scene);
-    scene.estimatedSeconds = Math.min(SEEDANCE_MAX_SECONDS, Math.max(floor, scene.estimatedSeconds || floor));
-  }
+  const fitted = scaleEstimatedSeconds(scenes.map(weightOf), target);
+  scenes.forEach((scene, index) => {
+    const next = fitted[index] || 0;
+    scene.estimatedSeconds = Math.min(SEEDANCE_MAX_SECONDS, Math.max(1, next));
+  });
 }
 
 export function estimateSceneSeconds(scene: Pick<Scene, "summary" | "dialogue">): number {
@@ -406,7 +565,7 @@ export function balancePartSceneSeconds(
   const meta = new Map(scenes.map((scene) => [scene.index, scene]));
   for (const scene of scenes) {
     const locked = scene.lock && scene.lock > 0 ? Math.min(SEEDANCE_MAX_SECONDS, Math.max(2, scene.lock)) : 0;
-    const floor = Math.min(SEEDANCE_MAX_SECONDS, Math.max(2, scene.floor ?? 2));
+    const floor = Math.min(SEEDANCE_MAX_SECONDS, Math.max(1, scene.floor ?? 2));
     const start = Math.max(floor, locked || sceneSpan(scene.estimatedSeconds));
     next.set(scene.index, Math.min(SEEDANCE_MAX_SECONDS, start));
   }
@@ -426,7 +585,7 @@ export function balancePartSceneSeconds(
         overflow -= cut;
       }
     };
-    shrink((index) => Math.max(2, meta.get(index)?.floor ?? 2));
+    shrink((index) => Math.max(1, meta.get(index)?.floor ?? 2));
   }
   return next;
 }
@@ -702,9 +861,16 @@ export function exactFilmParts(
 ): { parts: SeedancePartPlan[]; seconds: Map<number, number> } {
   const target = Math.max(4, Math.round(targetSeconds));
   const seconds = new Map<number, number>();
-  const floorOf = (index: number) => {
+  const rawFloor = (index: number) => {
     const scene = scenes.find((item) => item.index === index);
-    return Math.min(SEEDANCE_MAX_SECONDS, Math.max(2, Math.round(scene?.floor || 2)));
+    return Math.min(SEEDANCE_MAX_SECONDS, Math.max(1, scene?.floor || 2));
+  };
+  const floorSum = scenes.reduce((total, scene) => total + rawFloor(scene.index), 0);
+  const floorScale = floorSum > target ? target / floorSum : 1;
+  const floorOf = (index: number) => {
+    const raw = rawFloor(index);
+    if (floorScale >= 1) return Math.min(SEEDANCE_MAX_SECONDS, Math.max(1, Math.round(raw * 10) / 10));
+    return Math.max(1, Math.round(raw * floorScale * 10) / 10);
   };
   for (const scene of scenes) {
     const floor = floorOf(scene.index);

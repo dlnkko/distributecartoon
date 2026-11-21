@@ -1,7 +1,7 @@
 import { clampTotalDuration, createId } from "./ids";
 import { sonnetText } from "./sonnet";
 import { sceneSpeechFloor } from "./timing";
-import type { Project, Scene } from "./types";
+import { dialogueLanguageInfo, type Project, type Scene } from "./types";
 
 const CLOCK = /\d{1,2}:\d{2}\s*(?:to|–|—|-)\s*\d{1,2}:\d{2}/gi;
 
@@ -56,7 +56,7 @@ export async function extendShortStory(project: Project, signal?: AbortSignal) {
   const speechRule = wroteLines
     ? "Match the density of the scenes you were given. A talky stretch stays talky. A visual stretch stays visual. Add a line only where these new moments would have one. No slogan. No health claim. No new character."
     : "The new scenes show the change once the solution has been used, inside the same situation when that is where the change would be seen. Add a spoken line only if someone there would actually speak, in the words that moment would use. No slogan. No health claim. No new character.";
-  const language = project.dialogueLanguage === "spanish" ? "Spanish" : "English";
+  const language = dialogueLanguageInfo(project.dialogueLanguage).label;
   let text = "";
   try {
     text = await sonnetText(
@@ -73,7 +73,7 @@ export async function extendShortStory(project: Project, signal?: AbortSignal) {
       ].join(" "),
       [
         `Target: ${target} seconds. The scenes below cover ${written} seconds. Add ${gap} seconds. A new scene is as long as its action, not long enough to fill a 30 second generation. Add a spoken line only where someone in these new scenes would speak, and no more than ${linesNeeded}.`,
-        `Dialogue language: ${language}. Use only these people: ${names.join(", ") || fallback}.`,
+        `Dialogue language: ${language}. Only new spoken lines are in ${language}. Scene action stays in English. Use only these people: ${names.join(", ") || fallback}.`,
         `The last scene is in ${last?.location || "the same place"}. If these seconds are still that situation, continue there, on the same ground. Start a new place only when they go somewhere else.`,
         project.storyBrief?.trim()
           ? `STORY READING. New scenes continue this same film. They finish SOLUTION. They do not start another story.\n${project.storyBrief.trim()}`

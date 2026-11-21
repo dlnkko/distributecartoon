@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
+import type { VideoProvider } from "./video-account";
 
 const SEALED = "v1:";
 
@@ -49,19 +50,52 @@ export function acceptableKieKey(value: string) {
   return key.length >= 12 && key.length <= 200 && !/\s/.test(key);
 }
 
-export async function kieKeyForUser(userId: string) {
+export function videoProviderOf(value: string): VideoProvider {
+  return value === "revana" ? "revana" : "kie";
+}
+
+function packAccount(provider: VideoProvider, apiKey: string) {
+  if (provider === "kie") return apiKey;
+  return JSON.stringify({ provider, apiKey });
+}
+
+function unpackAccount(raw: string): { provider: VideoProvider; apiKey: string } {
+  const text = raw.trim();
+  if (text.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(text) as { provider?: string; apiKey?: string };
+      const apiKey = String(parsed.apiKey || "").trim();
+      if (apiKey) return { provider: videoProviderOf(String(parsed.provider || "")), apiKey };
+    } catch {
+      // A plain key is a KIE key.
+    }
+  }
+  return { provider: "kie", apiKey: text };
+}
+
+async function storedAccount(userId: string) {
   const client = admin();
-  if (!client || !userId) return "";
+  if (!client || !userId) return null;
   const { data, error } = await client.from("user_kie_keys").select("api_key").eq("user_id", userId).maybeSingle();
   if (error) {
     console.warn("kie key read failed", error.message);
-    return "";
+    return null;
   }
   const stored = String(data?.api_key || "").trim();
-  if (!stored) return "";
-  const apiKey = unseal(userId, stored).trim();
-  if (apiKey && !stored.startsWith(SEALED) && sealingKey()) await saveKieKey(userId, apiKey);
-  return apiKey;
+  if (!stored) return null;
+  const opened = unseal(userId, stored).trim();
+  if (!opened) return null;
+  if (!stored.startsWith(SEALED) && sealingKey()) await saveKieKey(userId, opened, "kie");
+  return unpackAccount(opened);
+}
+
+export async function videoAccountForUser(userId: string) {
+  return storedAccount(userId);
+}
+
+export async function kieKeyForUser(userId: string) {
+  const account = await storedAccount(userId);
+  return account?.apiKey || "";
 }
 
 export async function kieKeyHint(userId: string) {
@@ -69,11 +103,11 @@ export async function kieKeyHint(userId: string) {
   return apiKey ? apiKey.slice(-4) : "";
 }
 
-export async function saveKieKey(userId: string, apiKey: string) {
+export async function saveKieKey(userId: string, apiKey: string, provider: VideoProvider = "kie") {
   const client = admin();
   const key = apiKey.trim();
   if (!client || !userId || !acceptableKieKey(key)) return false;
-  const sealed = seal(userId, key);
+  const sealed = seal(userId, packAccount(provider, key));
   if (!sealed) {
     console.warn("kie key save refused: KIE_KEY_SECRET is missing");
     return false;

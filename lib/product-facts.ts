@@ -33,6 +33,16 @@ function productMatch(project: Project, label: string) {
   );
 }
 
+export function appOnIphoneLine(name = "This product") {
+  const who = name.trim() || "This product";
+  return `${who} is a phone app. Whenever it is visible, it is the picture inside an iPhone screen. The iPhone is in the frame, held in a hand or resting where a phone would rest. The uploaded screens are the UI on that display. Do not show the app as a poster, a laptop, a desktop monitor, a tablet, or a floating panel.`;
+}
+
+export function productIsApp(project: Project, label = "") {
+  if (!label.trim()) return (project.references || []).some((item) => item.kind === "product" && item.isApp);
+  return Boolean(productMatch(project, label)?.isApp);
+}
+
 export function ownerProductContext(item: { useNotes?: string; whenNotes?: string; extraContext?: string }) {
   const how = item.useNotes?.trim() || "";
   const when = item.whenNotes?.trim() || "";
@@ -55,6 +65,7 @@ export function productUnderstandingBrief(project: Project) {
       owner
         ? `${owner}\nUse how and when exactly as written. Additional context is story detail only. Do not turn any of this into a slogan or a health claim.`
         : "",
+      item.isApp ? appOnIphoneLine(productFacts(project, item.label).name || item.label) : "",
     ];
     return parts.filter(Boolean);
   });
@@ -100,6 +111,7 @@ export function productFacts(project: Project, label: string) {
 export function productUsePhysics(project: Project, label: string) {
   const facts = productFacts(project, label);
   const name = facts.name || "The product in the photo";
+  if (productIsApp(project, label)) return appOnIphoneLine(name);
   const observed = facts.use ? ` The recorded use says: ${facts.use}` : "";
   const moment = facts.when ? ` The page places this use in this situation: ${facts.when.replace(/[.]+$/, "")}. Show that action there.` : "";
   const seen = facts.seen ? ` The photo shows: ${facts.seen} If both the product and the package are in the photo, show both. Do not replace one with the other.` : "";
@@ -107,11 +119,15 @@ export function productUsePhysics(project: Project, label: string) {
 }
 
 export function productLookBrief(project: Project) {
-  const notes = (project.references || []).filter((item) => item.kind === "product" && item.imageNote?.trim());
+  const notes = (project.references || []).filter((item) => item.kind === "product" && (item.imageNote?.trim() || item.isApp));
   if (!notes.length) return "";
   return notes
     .map((item) => {
       const name = productFacts(project, item.label).name || "The product";
+      if (item.isApp) {
+        const seen = item.imageNote?.trim();
+        return `APP SCREENS of ${name}: ${seen || "the uploaded screens"}. ${appOnIphoneLine(name)}`;
+      }
       return `PRODUCT PHOTO of ${name}: ${item.imageNote?.trim()}. When this product is on screen, match this description and the attached photo. If both the package and the product are visible, show both. Do not swap them or drop one.`;
     })
     .join("\n\n");
@@ -125,7 +141,8 @@ export function productUseBrief(project: Project) {
       const note = item.useVideoNote?.trim() || "";
       if (!note) return "";
       const name = productFacts(project, item.label).name || "The product";
-      return `HOW ${name} IS USED, from the uploaded product video:\n${note}\nWhen this product appears, show this exact use. Do not invent a different way to open it, hold it, or apply it.`;
+      const screen = item.isApp ? `\n${appOnIphoneLine(name)}` : "";
+      return `HOW ${name} IS USED, from the uploaded product video:\n${note}\nWhen this product appears, show this exact use. Do not invent a different way to open it, hold it, or apply it.${screen}`;
     })
     .filter(Boolean)
     .join("\n\n");

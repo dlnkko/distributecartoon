@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { isAbortError } from "@/lib/abort";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import {
   confirmCharacterLooks,
   ensureCharacterLooks,

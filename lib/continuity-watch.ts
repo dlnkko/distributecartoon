@@ -197,7 +197,7 @@ export async function watchSpeakingCuts(video: Buffer, names: string[], duration
     });
   let text = await ask("", true);
   if (speakingCutsTooLong(text)) {
-    text = await ask("Each range was longer than 4 seconds. Choose a shorter cut while that person is speaking. Every range is at most 4 seconds.", true);
+    text = await ask("A range was longer than 4 seconds. Each VOICES range is at most 4 seconds. Each LOOKS range is 3 to 4 seconds.", true);
   }
   const line = speakingCutLine(text, duration);
   if (!line) throw new Error("Couldn't find a speaking cut.");
@@ -220,11 +220,14 @@ async function requestSpeakingCuts(key: string, clip: Buffer, names: string[], d
                 text: [
                   `This video is ${duration} seconds long. Listen to it.`,
                   `People who may speak: ${names.join(", ")}.`,
-                  "For each person who speaks, you choose the cut. One cut per person, a separate moment from the others.",
-                  "The cut is while their mouth is moving and their voice is heard. It has to be long enough to hear them, and it must not be longer than 4 seconds.",
-                  "Skip anyone who is silent. Do not return the whole scene, and do not return a range longer than 4 seconds.",
-                  "Reply with one line per person and nothing else: NAME start-end",
-                  "Times are seconds from the start of this video. Example shape only: Sam 3.0-6.5",
+                  "For each person who speaks, choose the speaking cut. One cut per person.",
+                  "VOICES is while their mouth is moving and their voice is heard. Use the real length, even when the line is under 2 seconds. Never longer than 4 seconds.",
+                  "LOOKS is a separate moment where that same person is visible and the face is clear, even if they are silent. Use it when the line is short. Each LOOKS range is 3 to 4 seconds.",
+                  "Skip anyone who never appears. Do not return the whole scene.",
+                  "Reply with these two lines and nothing else:",
+                  "VOICES: Name start-end, Name start-end",
+                  "LOOKS: Name start-end, Name start-end",
+                  "Times are seconds from the start of this video. Example shape only: VOICES: Sam 8.2-9.6",
                   extra,
                 ]
                   .filter(Boolean)

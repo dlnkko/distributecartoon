@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { contentDisposition } from "@/components/library/download";
 import { getAuthUser } from "@/lib/auth";
 import { getSecrets } from "@/lib/config";
 
@@ -27,16 +28,6 @@ function hostedVideoUrl(src: string) {
   return allowed ? url.toString() : "";
 }
 
-function filenameOf(value: string) {
-  const cleaned = value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-  const base = cleaned || "video.mp4";
-  return base.toLowerCase().endsWith(".mp4") ? base : `${base}.mp4`;
-}
-
-function attachment(name: string) {
-  return `attachment; filename="${filenameOf(name)}"`;
-}
-
 function r2Url(src: string) {
   const root = (process.env.R2_PUBLIC_URL || "").replace(/\/$/, "");
   if (!root || !src.startsWith(`${root}/`)) return "";
@@ -52,7 +43,7 @@ export async function GET(request: Request) {
   const name = query.get("name") || "video.mp4";
   const headers: Record<string, string> = {
     "Content-Type": "video/mp4",
-    "Content-Disposition": attachment(name),
+    "Content-Disposition": contentDisposition(name),
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
   };

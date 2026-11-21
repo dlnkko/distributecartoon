@@ -3,6 +3,7 @@ import { projectDeliveredSrc } from "./video-jobs";
 
 const STEP_LABEL: Record<WorkflowStep, string> = {
   script: "Script",
+  structure: "Structure",
   song: "Song",
   setup: "Setup",
   review: "Cast",

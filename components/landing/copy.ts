@@ -31,16 +31,16 @@ export const WIDE_FILM = film("outback-signal", "Outback Signal", "One look from
 export const META = {
   title: "Drama ads that sell, one-shotted | Clickframes",
   description:
-    "Paste your product page. Clickframes writes the story, locks the characters and directs the first take of a drama ad, rendered on your own KIE key.",
+    "Paste your product page. Clickframes writes the story, locks the characters and directs the whole ad, rendered on your own KIE or Revana API key.",
 };
 
-export const MARQUEE = ["Drama ads", "One-shotted", "No editors", "Your own KIE key", "About 10 minutes"];
+export const MARQUEE = ["Drama ads", "One-shotted", "No editors", "Your KIE or Revana key", "90 second free trial"];
 
 export const HERO = {
   eyebrow: "The ad format breaking Meta and TikTok right now",
   title: ["Drama Ads That", "Actually Sell."],
-  cta: "Make my first drama ad",
-  trust: "About 10 minutes · You own every ad",
+  cta: "Start your 90 second free trial",
+  trust: "No card required · 90 seconds of video · Your KIE or Revana key",
 };
 
 export const WHY = [
@@ -49,7 +49,7 @@ export const WHY = [
   { title: "Sell the ending.", text: "The product is how the story ends well. Buying is the next step." },
 ];
 
-export const STACK = ["Seedance 2.5", "KIE", "Meta Ads", "Instagram Reels", "TikTok", "YouTube Shorts", "Shopify"];
+export const STACK = ["Seedance 2.5", "KIE", "Revana", "Meta Ads", "Instagram Reels", "TikTok", "YouTube Shorts", "Shopify"];
 
 export const CONSISTENCY = [
   { src: "/media/consistency/don-julio-3.jpg", label: "Shot 03" },
@@ -115,7 +115,7 @@ export const CONTROL = [
   "The same faces, product and logo in every shot",
   "Dialogue that sounds like people, not copy",
   "Swap the pain, the audience or the person in one click",
-  "Dialogue in English or Spanish",
+  "Dialogue in 14 languages",
   "Up to 10 minutes per ad",
 ];
 
@@ -126,7 +126,7 @@ export const FEEDS = [
 ];
 
 export const RENDER_COMPARE = [
-  { name: "KIE", price: 37, note: "Your key. The model's own price.", yours: true },
+  { name: "Your key", price: 37, note: "KIE or Revana. The model's own price.", yours: true },
   { name: "Higgsfield", price: 55, note: "Same five minutes, their credits.", yours: false },
   { name: "Fal", price: 66, note: "Same model, their API price.", yours: false },
 ] as const;
@@ -135,7 +135,7 @@ export const INCLUDED = [
   "The full drama ad workflow",
   "Story, beats and dialogue written for you",
   "Locked characters, product and look",
-  "Rendered on your own KIE key",
+  "Rendered on your KIE or Revana key",
   "You own every ad you make",
 ];
 
@@ -153,12 +153,12 @@ export const FAQ = [
     a: "Yes. Your product, logo, mascot and characters stay identical from the first shot to the last.",
   },
   {
-    q: "Why do I need my own KIE key?",
-    a: "KIE runs the video model at the model's own price. Your key bills your KIE account directly, so you never pay our markup on the model, and we never resell seconds.",
+    q: "Why do I need my own API key?",
+    a: "The video runs on your own API key, on KIE or Revana, at the model's own price. That key bills your account directly, so you never pay our markup on the model, and we never resell seconds.",
   },
   {
     q: "What do I pay for?",
-    a: "Two bills. The membership is the Clickframes workflow: the story, the shots and the direction. The video itself is billed on your KIE key.",
+    a: "Every plan includes a 90 second free trial. The membership pays for the Clickframes workflow: the story, the shots and the direction. The video itself is billed on your KIE or Revana key.",
   },
   { q: "How long does it take?", a: "Most ads render in about 10 minutes. A single ad can run up to 10 minutes long." },
   { q: "Who owns the ads?", a: "You do. You own all the rights to every ad you create, for organic and paid." },

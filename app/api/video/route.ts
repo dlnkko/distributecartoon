@@ -14,14 +14,21 @@ export async function GET(request: Request) {
   }
   const { openrouterApiKey } = getSecrets();
   if (!openrouterApiKey) return NextResponse.json({ error: "Video storage is not configured." }, { status: 500 });
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${openrouterApiKey}` } });
+  const upstreamHeaders: Record<string, string> = { Authorization: `Bearer ${openrouterApiKey}` };
+  const range = request.headers.get("range");
+  if (range) upstreamHeaders.Range = range;
+  const response = await fetch(url, { headers: upstreamHeaders });
   if (!response.ok || !response.body) {
     return NextResponse.json({ error: "Couldn't load that video." }, { status: 502 });
   }
-  return new Response(response.body, {
-    headers: {
-      "Content-Type": response.headers.get("content-type") || "video/mp4",
-      "Cache-Control": "private, max-age=3600",
-    },
-  });
+  const headers: Record<string, string> = {
+    "Content-Type": response.headers.get("content-type") || "video/mp4",
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, max-age=3600",
+  };
+  const length = response.headers.get("content-length");
+  const contentRange = response.headers.get("content-range");
+  if (length) headers["Content-Length"] = length;
+  if (contentRange) headers["Content-Range"] = contentRange;
+  return new Response(response.body, { status: response.status, headers });
 }

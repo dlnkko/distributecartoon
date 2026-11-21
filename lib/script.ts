@@ -1,5 +1,22 @@
 import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
+import { scriptAsksForCameras } from "./shots";
+
+const CLOCK = /\d{1,2}:\d{2}\s*(?:to|–|—|-)\s*\d{1,2}:\d{2}/g;
+
+/**
+ * A screenplay or uploaded scene document is the story.
+ * Clocks or named cameras mean the user already directed the shots.
+ */
+export function scriptIsScreenplay(script: string) {
+  const text = script || "";
+  if ((text.match(CLOCK) || []).length >= 2) return false;
+  if (scriptAsksForCameras(text)) return false;
+  const slug = /(?:^|\n)\s*(?:INT\.?|EXT\.?|INT\/EXT\.?|I\/E\.)\s+\S/i.test(text);
+  const scenes = (text.match(/(?:^|\n)\s*(?:scene|escena)\s*\d+\b/gi) || []).length;
+  const cues = (text.match(/(?:^|\n)[A-Z][A-Z0-9][A-Z0-9 .'\-]{0,28}\s*(?:\n|$)/g) || []).length;
+  return slug || (scenes >= 1 && cues >= 2);
+}
 
 export async function extractScriptText(file: File) {
   const name = file.name.toLowerCase();

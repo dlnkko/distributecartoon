@@ -1,7 +1,7 @@
 import { getSecrets } from "./config";
 import { sonnetText } from "./sonnet";
 import { dramaAdSpans } from "./timing";
-import type { DialogueLanguage } from "./types";
+import { dialogueLanguageInfo, type DialogueLanguage } from "./types";
 
 const GEMINI_MODEL = "gemini-3.8-flash";
 
@@ -19,10 +19,12 @@ export type DramaSceneSlot = {
 };
 
 const BEAT_LABEL: Record<DramaBeat, string> = {
-  problem: "the problem, already happening. Show it in the body and the situation. A line only if someone in this moment could speak, in words specific to this pain. No product yet",
-  turn: "the turn: it gets worse, or the cause is not what they thought. Show that. A line only if this moment can hold one. Still no product",
-  use: "the product arrives the way this situation would hand it over, and they use it the way a person would. One line only if someone here would speak",
-  after: "this same situation going better, long enough to see the change. If someone can talk, they say what changed in the words this moment would use. Not a slogan",
+  problem:
+    "the problem, already happening. People keep talking, about one short line every 2 to 3 seconds, in words specific to this pain. No product yet",
+  turn: "the turn: it gets worse, or the cause is not what they thought. People keep talking, about one short line every 2 to 3 seconds. Still no product",
+  use: "the product arrives the way this situation would hand it over, and they use it the way a person would. They talk through the use, about one short line every 2 to 3 seconds. Not a slogan",
+  after:
+    "this same situation going better, long enough to see the change. They keep talking about what changed, in the words this moment would use, about one short line every 2 to 3 seconds. Not a slogan",
 };
 
 export function dramaScenePlan(seconds: number) {
@@ -57,7 +59,7 @@ export async function proposeDramaBrief(input: {
   extra: string;
   language: DialogueLanguage;
 }): Promise<DramaBrief> {
-  const language = input.language === "spanish" ? "Spanish" : "English";
+  const language = dialogueLanguageInfo(input.language).label;
   const prompt = [
     "Read this product page and fill three fields for a drama ad. Do not write the story, the scenes, or any dialogue.",
     `Write the three fields in ${language}.`,
@@ -96,7 +98,7 @@ export async function varyDramaField(input: {
   field: keyof typeof FIELD_LIMIT;
   current: DramaBrief;
 }): Promise<DramaShift> {
-  const language = input.language === "spanish" ? "Spanish" : "English";
+  const language = dialogueLanguageInfo(input.language).label;
   const ask = input.field === "pain"
     ? "Write a different pain the page supports. Then write the audience for that new pain, and one person who has that pain and belongs to that audience. Do not repeat the current pain."
     : input.field === "audience"
@@ -247,9 +249,15 @@ export async function writeDramaStory(input: {
 }) {
   const plan = dramaScenePlan(input.seconds);
   const outline = plan.scenes
-    .map((slot, index) => `SCENE ${index + 1} (${slot.seconds}s) — ${BEAT_LABEL[slot.beat]}`)
+    .map((slot, index) => {
+      const opening =
+        index === 0
+          ? " The first spoken line lands in second 1 or 2 of the film. That line is controversial, or the picture in those seconds is already controversial and the line names it."
+          : "";
+      return `SCENE ${index + 1} (${slot.seconds}s) — ${BEAT_LABEL[slot.beat]}.${opening}`;
+    })
     .join("\n");
-  const language = input.language === "spanish" ? "Spanish" : "English";
+  const language = dialogueLanguageInfo(input.language).label;
   const system = [
     "You write a drama ad as a screenplay. The trouble comes first. Decide from this product, this person, and this moment whether the trouble is said, shown, or both. A turn makes it sharper. The product is used as the solution, in the situation where it would actually be used. Then stay with the change long enough to see it. If that change is the rest of the same event, stay in the event. If the next action belongs somewhere else, go there.",
     `Write the action and every spoken line in ${language}. Keep the SCENE headings in English exactly as given, including the seconds.`,
@@ -257,7 +265,7 @@ export async function writeDramaStory(input: {
     "Each scene is one place and one action, in present tense. That place is where this action would actually happen. A desk, a phone call, a meal, a car, and a locker room are not interchangeable. Do not stage an action in a room where a person would not do it. The product is used in the situation the page describes. When the next action could not happen in the current room, the character goes to the place that action belongs. Do not add a place only to show that time passed. Name the people and keep those names. Two people only when this moment would actually have two people.",
     "A spoken line is the character's name alone on a line, in capitals, then the line in quotes. A parenthetical may sit between the name and the line.",
     "When a scene is a day or more later, including a few days later, the next day, or weeks later, name the clothes each person wears in that scene. Those clothes are different from the clothes before the jump, even if they are back in the same room. Face and hair stay. A few minutes later keeps the same clothes.",
-    "The viewer has to recognize the pain. Use the picture when speech would break the moment, and a line when someone there could say it. The words are specific to this pain, this audience, and this situation. Do not use a vague complaint that could fit any product. Do not stop the action for a confession. A silent scene is right when the body is doing the telling. In the after scenes, stay on the improved situation. If someone can speak, one of them says what changed, in the words that moment would use. That is not an announcer, not a slogan, and not a line copied from the page.",
+    "Speech starts in the first 1 or 2 seconds and does not stop. The opening line is controversial, or it is said over a picture that is already controversial: an accusation, a confession, or a truth this person would rather not hear. It is specific to this pain. It is not a slur, not a slogan, and not a claim the page does not make. Every scene has spoken lines, about one short line every 2 to 3 seconds, so a 6 second scene has two lines. The body keeps moving while they talk. Do not write a silent scene. Do not use a vague complaint that could fit any product. In the after scenes, they say what changed in the words that moment would use. That is not an announcer and not a line copied from the page.",
     "Do not invent a dose, a mechanism, or a health claim the page does not state. Show the product used the way the page says it is used.",
     "Start the reply with TITLE: and a short title. Then the scenes. Nothing else.",
   ].join(" ");

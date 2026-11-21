@@ -1,24 +1,26 @@
 import { createId, slugify } from "./ids";
+import { hasVoiceoverMark } from "./voiceover-mark";
 import { productCalledPhrases, productFacts } from "./product-facts";
 import type { Character, Project, ReferenceAsset, ReferenceKind, Scene } from "./types";
 
-export const MAX_CAST_LEADS = 4;
+export const MAX_CAST_LEADS = 8;
 
 export const SLOT_QUOTA: Record<Exclude<ReferenceKind, "other">, number> = {
-  character: 4,
-  product: 3,
+  character: 8,
+  product: 1,
   location: 2,
   logo: 1,
 };
 
+const CHARACTER_SLOT_NOTES = "Real-life photo of one person or animal. Type the script role (Cat, Dog). Adapted to the chosen style at casting.";
+
 const DEFAULT_SLOTS: Array<{ kind: Exclude<ReferenceKind, "other">; label: string; notes: string }> = [
-  { kind: "character", label: "Character 1", notes: "Real-life photo of one person or animal. Type the script role (Cat, Dog). Adapted to the chosen style at casting." },
-  { kind: "character", label: "Character 2", notes: "Real-life photo of one person or animal. Type the script role (Cat, Dog). Adapted to the chosen style at casting." },
-  { kind: "character", label: "Character 3", notes: "Real-life photo of one person or animal. Type the script role (Cat, Dog). Adapted to the chosen style at casting." },
-  { kind: "character", label: "Character 4", notes: "Real-life photo of one person or animal. Type the script role (Cat, Dog). Adapted to the chosen style at casting." },
-  { kind: "product", label: "Product 1", notes: "Optional. Only used if the script involves this product. Keep the exact pack from the photo: pouch stays a pouch, bottle stays a bottle." },
-  { kind: "product", label: "Product 2", notes: "Optional. Only used if the script involves this product. Keep the exact pack from the photo: pouch stays a pouch, bottle stays a bottle." },
-  { kind: "product", label: "Product 3", notes: "Optional. Only used if the script involves this product. Keep the exact pack from the photo: pouch stays a pouch, bottle stays a bottle." },
+  ...Array.from({ length: 8 }, (_, index) => ({
+    kind: "character" as const,
+    label: `Character ${index + 1}`,
+    notes: CHARACTER_SLOT_NOTES,
+  })),
+  { kind: "product", label: "Product", notes: "Optional. Only used if the script involves this product. Keep the exact pack from the photo: pouch stays a pouch, bottle stays a bottle." },
   { kind: "location", label: "Location 1", notes: "Optional. Only used if the script asks for this location." },
   { kind: "location", label: "Location 2", notes: "Optional. Only used if the script asks for this location." },
   { kind: "logo", label: "Logo", notes: "Optional. Only used if the script involves this brand." },
@@ -41,11 +43,19 @@ const GENERIC_LABELS = new Set([
   "character 2",
   "character 3",
   "character 4",
+  "character 5",
+  "character 6",
+  "character 7",
+  "character 8",
   "personaje",
   "personaje 1",
   "personaje 2",
   "personaje 3",
   "personaje 4",
+  "personaje 5",
+  "personaje 6",
+  "personaje 7",
+  "personaje 8",
   "referencia",
   "reference",
 ]);
@@ -695,6 +705,9 @@ export function scriptCallsForReference(
   if (sceneIndexes && sceneIndexes.length === 0) return false;
   if ((asset.kind === "product" || asset.kind === "logo") && sceneIndexes?.length) {
     const shown = project.productShownIndexes || [];
+    if (asset.kind === "product" && project.productShownKey) {
+      return sceneIndexes.some((index) => shown.includes(index));
+    }
     if (asset.kind === "product" && sceneIndexes.some((index) => shown.includes(index))) return true;
     if (
       asset.kind === "product" &&
@@ -773,16 +786,28 @@ function writtenSpeech(script: string, line: string) {
   return kept.join(" ");
 }
 
+function quotedSpeaker(raw: string) {
+  const speaker = raw.replace(/\s+/g, " ").trim();
+  if (!speaker || speaker.length > 40) return "";
+  if (/^(?:super|small print|text|title|caption|on[\s-]?screen(?:\s+text)?|text\s+on[\s-]?screen)$/i.test(speaker)) return "";
+  if (/\b(?:notes?|letters?|signs?|labels?|captions?|messages?|screens?|stickers?|cards?|boxes)\b/i.test(speaker)) return "";
+  const words = speaker.split(/\s+/);
+  if (!words.length || words.length > 3) return "";
+  if (!words.every((word) => /^[A-Z][A-Za-z'’.-]{0,24}$/.test(word))) return "";
+  return speaker;
+}
+
 function attributedQuotes(script: string) {
   const found: Array<{ speaker: string; line: string; voiceover: boolean }> = [];
   const pattern =
     /([A-Za-z][A-Za-z'’.-]{0,24}(?:\s+[A-Za-z][A-Za-z'’.-]{0,24}){0,2})\s*(?:\([^)]*\))?\s*:\s*["“]([^"”]{1,400})["”]/g;
   for (const match of script.matchAll(pattern)) {
-    const speaker = match[1].replace(/\s+/g, " ").trim();
+    const speaker = quotedSpeaker(match[1]);
     const line = match[2].replace(/\s+/g, " ").trim();
-    if (!speaker || !line || /^(?:super|small print|text|title|caption|on[\s-]?screen(?:\s+text)?|text\s+on[\s-]?screen)$/i.test(speaker)) continue;
-    const voiceover = /^(?:vo|v\/o|voice-?over|voiceover|o\.?\s*s\.?|narrator)$/i.test(speaker);
-    found.push({ speaker: voiceover ? "Narrator" : speaker, line, voiceover });
+    if (!speaker || !line) continue;
+    const bareVoice = /^(?:vo|v\/o|voice-?over|voiceover|narrator)$/i.test(speaker);
+    const voiceover = bareVoice || hasVoiceoverMark(match[0]) || /\bo\.?\s*s\.?\b|off[- ]?screen/i.test(match[0]);
+    found.push({ speaker: bareVoice ? "Narrator" : speaker, line, voiceover });
   }
   return found;
 }
@@ -814,8 +839,7 @@ export function dropUnscriptedDialogue(project: Project) {
     if (!key || have.has(key)) continue;
     const scene =
       (project.scenes || []).find((item) => spokenKey(`${item.summary || ""} ${item.title || ""}`).includes(spokenKey(quote.line).split(" ").slice(0, 3).join(" "))) ||
-      (project.scenes || []).find((item) => (item.characterNames || []).some((name) => name.toLowerCase() === quote.speaker.toLowerCase())) ||
-      project.scenes?.[0];
+      (project.scenes || []).find((item) => (item.characterNames || []).some((name) => name.toLowerCase() === quote.speaker.toLowerCase()));
     if (!scene) continue;
     scene.dialogue = [...(scene.dialogue || []), { speaker: quote.speaker, line: quote.line, ...(quote.voiceover ? { voiceover: true } : {}) }];
     have.add(key);

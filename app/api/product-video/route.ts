@@ -1,7 +1,7 @@
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { storeGeneratedFile } from "@/lib/assets";
-import { loadOwnedProject } from "@/lib/auth";
+import { loadWorkspaceProject as loadOwnedProject } from "@/lib/access";
 import { describeProductUse, probeVideoDuration, PRODUCT_USE_MAX_SECONDS } from "@/lib/product-use-video";
 import { ensureReferenceSlots } from "@/lib/refs";
 import { saveProject } from "@/lib/store";

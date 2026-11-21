@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import { abortableDelay, throwIfAborted } from "./abort";
 import { TEXT_REASONING } from "./config";
 
-const EFFORTS = [TEXT_REASONING, "xhigh", "high"] as const;
+const EFFORTS = [TEXT_REASONING] as const;
 
 function stillRunning(response: OpenAI.Responses.Response) {
   if (response.status === "queued" || response.status === "in_progress") return true;

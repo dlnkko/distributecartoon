@@ -11,9 +11,11 @@ export function VideoGrid({
   downloadName,
   onPlay,
   onEdit,
+  onDelete,
   onCreate,
   createLocked = false,
   createNotice = "",
+  showCreate = true,
 }: {
   videos: LibraryVideo[];
   generating: LibraryGenerating[];
@@ -21,16 +23,18 @@ export function VideoGrid({
   resolveSrc: (path?: string) => string;
   downloadName: (item: LibraryVideo) => string;
   onPlay: (item: LibraryVideo) => void;
-  onEdit: (projectId: string) => void;
+  onEdit: (item: LibraryVideo) => void;
+  onDelete?: (item: LibraryVideo) => Promise<void> | void;
   onCreate: () => void;
   createLocked?: boolean;
   createNotice?: string;
+  showCreate?: boolean;
 }) {
   return (
     <div className={view === "list" ? "cf-list" : "cf-grid"}>
-      <CreateCard onCreate={onCreate} view={view} locked={createLocked} notice={createNotice} />
+      {showCreate ? <CreateCard onCreate={onCreate} view={view} locked={createLocked} notice={createNotice} /> : null}
       {generating.map((item) => (
-        <ProcessingCard key={`generating-${item.projectId}`} item={item} view={view} />
+        <ProcessingCard key={`generating-${item.projectId}-${item.label || "film"}`} item={item} view={view} />
       ))}
       {videos.map((item) => (
         <VideoCard
@@ -40,7 +44,8 @@ export function VideoGrid({
           resolveSrc={resolveSrc}
           downloadName={downloadName(item)}
           onPlay={() => onPlay(item)}
-          onEdit={() => onEdit(item.projectId)}
+          onEdit={() => onEdit(item)}
+          onDelete={item.badge === "Folder" && onDelete ? () => onDelete(item) : undefined}
         />
       ))}
     </div>

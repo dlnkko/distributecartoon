@@ -2,31 +2,42 @@
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { type AgentMode, type AspectRatio, type Character, type DialogueLanguage, type Project, type ReferenceAsset, type ScriptCastMember, type VisualStyle, type WorkflowStep } from "@/lib/types";
+import { DialogueLanguagePicker } from "@/components/DialogueLanguagePicker";
+import { isDialogueLanguage, type AgentMode, type AspectRatio, type Character, type DialogueLanguage, type Project, type ReferenceAsset, type ScriptCastMember, type SongPerformance, type VisualStyle, type WorkflowStep } from "@/lib/types";
 import { isUnseenVoice } from "@/lib/refs";
 import { activeTask } from "@/lib/tasks";
 import { DurationField } from "@/components/DurationField";
 import { clampTotalDuration } from "@/lib/ids";
-import { durableVideoSrc, isProviderContentUrl, MAX_CONCURRENT_RENDERS, RENDER_WAIT_MESSAGE, projectAwaitingVideo, projectDeliveredSrc, projectIsGenerating, projectIsMultipart, projectJoinedSrc } from "@/lib/video-jobs";
+import { isScriptTooLongMessage } from "@/lib/timing";
+import { durableVideoSrc, isProviderContentUrl, MAX_CONCURRENT_RENDERS, RENDER_WAIT_MESSAGE, projectAwaitingVideo, projectDeliveredSrc, projectIsGenerating } from "@/lib/video-jobs";
 import { Brand } from "@/components/Brand";
-import { downloadHref } from "@/components/library/download";
+import { downloadHref, videoDownloadName } from "@/components/library/download";
 import { generationCreditCost } from "@/lib/credits";
 import { draftKind, draftStepLabel, isDraftProject } from "@/lib/drafts";
 import { CreditsShop } from "@/components/library/CreditsShop";
 import { CreditsWidget, refreshWorkflowMinutes, usePlanCredits } from "@/components/library/CreditsWidget";
 import { LibraryShell } from "@/components/library/LibraryShell";
 import { SavedProductPicker } from "@/components/library/ProductsPanel";
-import type { LibraryDraft, LibraryZone } from "@/components/library/types";
+import type { LibraryDraft, LibraryGenerating, LibraryZone } from "@/components/library/types";
 import { MembershipPanel } from "@/components/library/MembershipPanel";
-import { KieKeyCard, KieKeyGate } from "@/components/KieKeyGate";
+import { KieKeyCard, KieKeyGate, SidebarApiKeys } from "@/components/KieKeyGate";
 import { WhopPay } from "@/components/WhopPay";
 import { IMAGE_TOO_SMALL, MIN_IMAGE_PIXELS } from "@/lib/images";
 import { realisticProseCast } from "@/lib/realistic-prose";
 import { CONTACT_EMAIL } from "@/lib/site";
 import { castChipLabel } from "@/lib/cast-label";
+import { VideoEditor } from "@/components/VideoEditor";
+import type { VideoEditMode } from "@/lib/video-edit-prompt";
+
+function stillFor(src: string, frame?: string) {
+  if (frame) return frame;
+  if (!src) return "";
+  return `/api/thumb?src=${encodeURIComponent(src)}`;
+}
 
 function assetSrc(publicPath?: string) {
   if (!publicPath) return "";
+  if (publicPath.startsWith("/api/thumb")) return publicPath;
   if (/^https:\/\/openrouter\.ai\/api\/v1\/videos\//i.test(publicPath)) {
     return `/api/video?url=${encodeURIComponent(publicPath)}`;
   }
@@ -96,10 +107,12 @@ type HistoryVideo = {
   parts: number;
   aspectRatio: AspectRatio;
   createdAt: string;
+  badge?: string;
 };
 
 const STEPS: Array<{ id: WorkflowStep; label: string }> = [
   { id: "script", label: "Script" },
+  { id: "structure", label: "Structure" },
   { id: "setup", label: "Setup" },
   { id: "cast", label: "Cast" },
   { id: "produce", label: "Generate" },
@@ -110,15 +123,16 @@ function songMode(project: Project) {
 }
 
 function stepsFor(project: Project) {
-  const steps = songMode(project)
-    ? [
-        { id: "song" as const, label: "Song" },
-        { id: "setup" as const, label: "Setup" },
-        { id: "cast" as const, label: "Cast" },
-        { id: "produce" as const, label: "Generate" },
-      ]
-    : STEPS;
-  return steps;
+  if (songMode(project)) {
+    return [
+      { id: "song" as const, label: "Song" },
+      { id: "setup" as const, label: "Setup" },
+      { id: "cast" as const, label: "Cast" },
+      { id: "produce" as const, label: "Generate" },
+    ];
+  }
+  if (project.storyMode === "automatic") return STEPS.filter((step) => step.id !== "structure");
+  return STEPS;
 }
 
 function stepIndex(project: Project, step?: string) {
@@ -128,6 +142,7 @@ function stepIndex(project: Project, step?: string) {
 function stepReachable(project: Project, step: WorkflowStep) {
   if (step === "song") return songMode(project);
   if (step === "script") return !project.song;
+  if (step === "structure") return !project.song && project.storyMode !== "automatic" && Boolean((project.scriptSource || project.scriptText).trim());
   if (step === "setup") {
     if (project.song) return Boolean(project.song);
     return Boolean(project.scriptText.trim());
@@ -142,6 +157,7 @@ function viewUrl(view: {
   step?: string;
   zone?: LibraryZone;
   panel?: "account" | "membership" | "credits" | null;
+  folderId?: string;
 }) {
   const params = new URLSearchParams();
   if (view.pane === "studio" && view.projectId) {
@@ -149,6 +165,8 @@ function viewUrl(view: {
     if (view.step) params.set("step", view.step);
   } else if (view.zone && view.zone !== "videos") {
     params.set("zone", view.zone);
+  } else if (view.pane === "library" && view.folderId) {
+    params.set("folder", view.folderId);
   }
   if (view.panel) params.set("panel", view.panel);
   const query = params.toString();
@@ -157,7 +175,7 @@ function viewUrl(view: {
 
 function zoneFromSearch(params: URLSearchParams): LibraryZone {
   const zone = params.get("zone");
-  if (zone === "drafts" || zone === "products" || zone === "stories" || zone === "clone") return zone;
+  if (zone === "drafts" || zone === "products" || zone === "stories" || zone === "clone" || zone === "teams") return zone;
   return "videos";
 }
 
@@ -182,8 +200,15 @@ function writeDraft(projectId: string, text: string) {
   }
 }
 
-function batchVideoSrc(batch: { videoPublicPath?: string; videoRemoteUrl?: string }) {
-  return batch.videoPublicPath || batch.videoRemoteUrl || "";
+function videoEditLive(project?: { videoEdit?: { status?: string } } | null) {
+  const status = project?.videoEdit?.status;
+  return status === "preparing" || status === "generating" || status === "splicing";
+}
+
+function shownProduceStatus(status: string, produceError?: string) {
+  const text = status === "Stopped." ? "" : status;
+  const fallback = produceError === "Stopped." ? "" : produceError || "";
+  return text || fallback;
 }
 
 function videoMadeAt(project: Project, src: string) {
@@ -191,71 +216,87 @@ function videoMadeAt(project: Project, src: string) {
   return match?.createdAt || project.createdAt || "";
 }
 
+function applyProjectSync(previous: Project[], changed: Project[], removedIds: string[]) {
+  const removed = new Set(removedIds);
+  const incoming = new Map(changed.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  const list: Project[] = [];
+  for (const item of previous) {
+    if (removed.has(item.id)) continue;
+    list.push(incoming.get(item.id) || item);
+    seen.add(item.id);
+  }
+  for (const item of changed) {
+    if (!seen.has(item.id)) list.push(item);
+  }
+  list.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+  return mergeListedProjects(previous, list);
+}
+
+function mergeListedProjects(previous: Project[], incoming: Project[]) {
+  if (!previous.length) return incoming;
+  const byId = new Map(previous.map((item) => [item.id, item]));
+  return incoming.map((item) => {
+    const local = byId.get(item.id);
+    if (!local) return item;
+    const listedStub = !item.scriptText || item.scriptText === "1";
+    const scriptText = listedStub && local.scriptText && local.scriptText !== "1" ? local.scriptText : item.scriptText;
+    const scriptSource = local.scriptSource || item.scriptSource;
+    if (!local.scenes.length) {
+      if (!listedStub && !local.scriptSource) return item;
+      return {
+        ...item,
+        scriptText,
+        scriptName: local.scriptName || item.scriptName,
+        scriptSource,
+        storyBrief: local.storyBrief || item.storyBrief,
+      };
+    }
+    return {
+      ...item,
+      scriptText: listedStub ? scriptText : local.scriptText || item.scriptText,
+      scriptName: local.scriptName || item.scriptName,
+      scriptSource,
+      storyBrief: local.storyBrief,
+      scenes: local.scenes,
+      messages: local.messages,
+      pendingQuestions: local.pendingQuestions,
+      characters: local.characters,
+      song: local.song || item.song,
+      batches: item.batches.map((batch) => {
+        const prior = local.batches.find((row) => row.id === batch.id);
+        if (!prior?.videoPrompt && !prior?.framePrompt) return batch;
+        return {
+          ...batch,
+          videoPrompt: prior.videoPrompt,
+          framePrompt: prior.framePrompt,
+          pacingNotes: prior.pacingNotes,
+          cameraPlan: prior.cameraPlan,
+        };
+      }),
+    };
+  });
+}
+
 function historyFromProjects(projects: Project[]): HistoryVideo[] {
   const videos: HistoryVideo[] = [];
-  const seen = new Set<string>();
   for (const project of projects) {
-    const joined = projectJoinedSrc(project) || (projectIsMultipart(project) ? "" : projectDeliveredSrc(project));
-    const ready = project.batches.filter((batch) => durableVideoSrc(batch) || batchVideoSrc(batch));
-    const partSrcs = new Set(ready.map((batch) => batchVideoSrc(batch)).filter(Boolean));
-    if (joined) {
-      const dedupe = `${project.id}:${joined}`;
-      if (!seen.has(dedupe)) {
-        seen.add(dedupe);
-        videos.push({
-          key: `${project.id}-full`,
-          projectId: project.id,
-          title: project.title,
-          src: joined,
-          poster: ready[0]?.framePublicPath,
-          duration: ready.reduce((sum, batch) => sum + (batch.duration || 0), 0) || project.targetDurationSeconds || 0,
-          index: 1,
-          parts: 1,
-          aspectRatio: project.aspectRatio,
-          createdAt: videoMadeAt(project, joined),
-        });
-      }
-    }
-    if (!projectIsMultipart(project)) {
-      for (const batch of project.batches) {
-        const src = durableVideoSrc(batch);
-        if (!src) continue;
-        const dedupe = `${project.id}:${src}`;
-        if (seen.has(dedupe)) continue;
-        seen.add(dedupe);
-        videos.push({
-          key: `${project.id}-part-${batch.index}`,
-          projectId: project.id,
-          title: project.batches.length > 1 ? `${project.title} · part ${batch.index}` : project.title,
-          src,
-          poster: batch.framePublicPath,
-          duration: batch.duration,
-          index: batch.index,
-          parts: Math.max(1, project.batches.length),
-          aspectRatio: project.aspectRatio,
-          createdAt: batch.storedAt || batch.readyAt || project.createdAt || "",
-        });
-      }
-    }
-    for (const item of project.archivedVideos || []) {
-      const src = item.publicPath;
-      if (!src || isProviderContentUrl(src) || partSrcs.has(src) || /· part \d+/i.test(item.title || "")) continue;
-      const dedupe = `${project.id}:${src}`;
-      if (seen.has(dedupe)) continue;
-      seen.add(dedupe);
-      videos.push({
-        key: `${project.id}-archive-${item.id}`,
-        projectId: project.id,
-        title: item.title || project.title,
-        src,
-        poster: item.posterPath,
-        duration: item.duration,
-        index: item.index,
-        parts: 1,
-        aspectRatio: project.aspectRatio,
-        createdAt: item.createdAt || project.createdAt || "",
-      });
-    }
+    const src = projectDeliveredSrc(project);
+    if (!src || isProviderContentUrl(src)) continue;
+    const frame = project.batches.find((batch) => batch.framePublicPath)?.framePublicPath;
+    videos.push({
+      key: `${project.id}-folder`,
+      projectId: project.id,
+      title: project.title || "Untitled video",
+      src,
+      poster: stillFor(src, frame),
+      duration: project.batches.reduce((sum, batch) => sum + (batch.duration || 0), 0) || project.targetDurationSeconds || 0,
+      index: 1,
+      parts: 1,
+      aspectRatio: project.aspectRatio,
+      createdAt: project.updatedAt || videoMadeAt(project, src),
+      badge: "Folder",
+    });
   }
   return videos.sort((a, b) => {
     const left = new Date(a.createdAt).getTime();
@@ -264,15 +305,76 @@ function historyFromProjects(projects: Project[]): HistoryVideo[] {
   });
 }
 
-function videoDownloadName(title: string, index = 1, parts = 1) {
-  const slug = title
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  const stem = slug || "video";
-  return parts > 1 ? `${stem}-${index}.mp4` : `${stem}.mp4`;
+function folderItems(project: Project): HistoryVideo[] {
+  const original = projectDeliveredSrc(project);
+  const poster = project.batches.find((batch) => batch.framePublicPath)?.framePublicPath;
+  const baseDuration = project.batches.reduce((sum, batch) => sum + (batch.duration || 0), 0) || project.targetDurationSeconds || 0;
+  const items: HistoryVideo[] = [];
+  const seen = new Set<string>();
+  if (original && !isProviderContentUrl(original)) {
+    seen.add(original);
+    items.push({
+      key: `${project.id}-original`,
+      projectId: project.id,
+      title: "Original",
+      src: original,
+      poster: stillFor(original, poster),
+      duration: baseDuration,
+      index: 1,
+      parts: 1,
+      aspectRatio: project.aspectRatio,
+      createdAt: videoMadeAt(project, original) || project.createdAt || "",
+      badge: "Video",
+    });
+  }
+  const clips = (project.clips || []).filter((clip) => clip.publicPath && !seen.has(clip.publicPath) && !isProviderContentUrl(clip.publicPath));
+  const edits = clips.filter((clip) => clip.kind !== "scene").sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+  const scenes = clips.filter((clip) => clip.kind === "scene").sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+  const parts = [...project.batches].sort((a, b) => a.index - b.index);
+  for (const batch of parts) {
+    const src = durableVideoSrc(batch);
+    if (!src || seen.has(src)) continue;
+    seen.add(src);
+    items.push({
+      key: `${project.id}-part-${batch.id}`,
+      projectId: project.id,
+      title: partTitle(batch),
+      src,
+      poster: stillFor(src, batch.framePublicPath || poster),
+      duration: batch.duration || 0,
+      index: batch.index,
+      parts: parts.length,
+      aspectRatio: project.aspectRatio,
+      createdAt: batch.readyAt || batch.storedAt || project.createdAt || "",
+      badge: "Part",
+    });
+  }
+  edits.forEach((clip, index) => items.push(folderClip(project, clip, `Edit ${index + 1}`, "Edit", poster)));
+  scenes.forEach((clip, index) => items.push(folderClip(project, clip, `New scene ${index + 1}`, "Scene", poster)));
+  return items;
+}
+
+function partTitle(batch: Project["batches"][number]) {
+  const indexes = [...(batch.sceneIndexes || [])].filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (indexes.length > 1) return `Scenes ${indexes[0]}-${indexes[indexes.length - 1]}`;
+  if (indexes.length === 1) return `Scene ${indexes[0]}`;
+  return `Scene ${batch.index}`;
+}
+
+function folderClip(project: Project, clip: NonNullable<Project["clips"]>[number], title: string, badge: string, poster?: string): HistoryVideo {
+  return {
+    key: clip.id,
+    projectId: project.id,
+    title,
+    src: clip.publicPath,
+    poster: stillFor(clip.publicPath, poster),
+    duration: clip.duration,
+    index: 1,
+    parts: 1,
+    aspectRatio: project.aspectRatio,
+    createdAt: clip.createdAt,
+    badge,
+  };
 }
 
 function slotsOf(project: Project, kind: ReferenceAsset["kind"]) {
@@ -404,6 +506,10 @@ export function StudioApp() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [scriptDraft, setScriptDraft] = useState("");
   const [status, setStatus] = useState("");
+  const [lengthNotice, setLengthNotice] = useState("");
+  const dismissedLengthNotice = useRef("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
   const [busy, setBusy] = useState(false);
   const [busyOwner, setBusyOwner] = useState<string | null>(null);
   const busyOwnerRef = useRef<string | null>(null);
@@ -433,9 +539,12 @@ export function StudioApp() {
   const [notifyHint, setNotifyHint] = useState("");
   const [pane, setPane] = useState<"library" | "studio">("library");
   const [libraryZone, setLibraryZone] = useState<LibraryZone>("videos");
+  const [folderId, setFolderId] = useState("");
+  const [playbackSrc, setPlaybackSrc] = useState("");
   const [payOpen, setPayOpen] = useState(false);
   const [generatingIds, setGeneratingIds] = useState<string[]>([]);
   const busyRef = useRef(false);
+  const structureDraftRef = useRef("");
   const poppingRef = useRef(false);
   const urlReadyRef = useRef(false);
   const openedGenerating = useRef("");
@@ -469,9 +578,32 @@ export function StudioApp() {
     async function syncProjects() {
       if (cancelled || document.visibilityState === "hidden") return;
       try {
-        const res = await fetch("/api/projects");
-        if (!res.ok) return;
-        const list = (await res.json()) as Project[];
+        const previous = projectsRef.current;
+        let list: Project[];
+        if (previous.length) {
+          const res = await fetch("/api/projects/sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              known: previous.map((item) => ({ id: item.id, updatedAt: item.updatedAt })),
+              live: previous.filter((item) => projectIsGenerating(item)).map((item) => item.id),
+              edits: previous.filter((item) => videoEditLive(item)).map((item) => item.id),
+            }),
+          });
+          if (res.status === 401) return;
+          if (res.ok) {
+            const body = (await res.json()) as { projects?: Project[]; removed?: string[] };
+            list = applyProjectSync(previous, Array.isArray(body.projects) ? body.projects : [], body.removed || []);
+          } else {
+            const full = await fetch("/api/projects");
+            if (!full.ok) return;
+            list = mergeListedProjects(previous, (await full.json()) as Project[]);
+          }
+        } else {
+          const res = await fetch("/api/projects");
+          if (!res.ok) return;
+          list = mergeListedProjects(previous, (await res.json()) as Project[]);
+        }
         if (cancelled || !Array.isArray(list)) return;
         setProjects(list);
         const currentId = projectRef.current?.id;
@@ -491,8 +623,11 @@ export function StudioApp() {
         const hadVideo = Boolean(projectDeliveredSrc(projectRef.current));
         const hadTask = Boolean(activeTask(projectRef.current));
         remember(latest);
+        const taskError = latest.taskError || "";
+        const tooLong = isScriptTooLongMessage(taskError);
+        if (tooLong && dismissedLengthNotice.current !== taskError) setLengthNotice(taskError);
         if (hadTask && !activeTask(latest)) {
-          setStatus(latest.taskError || "");
+          setStatus(tooLong ? "" : taskError);
         }
         if (
           busyOwnerRef.current === latest.id &&
@@ -501,7 +636,7 @@ export function StudioApp() {
           !latest.scenes.length
         ) {
           unlockBusy(latest.id);
-          setStatus(latest.taskError);
+          setStatus(tooLong ? "" : taskError);
         }
         const hasVideo = Boolean(projectDeliveredSrc(latest));
         if (!hadVideo && hasVideo && notifyReadyRef.current) {
@@ -537,11 +672,11 @@ export function StudioApp() {
         activeTask(projectRef.current) ||
         projectAwaitingVideo(projectRef.current) ||
         projectIsGenerating(projectRef.current) ||
-        projectsRef.current.some((item) => projectIsGenerating(item))
+        projectsRef.current.some((item) => projectIsGenerating(item) || videoEditLive(item))
       ) {
         void syncProjects();
       }
-    }, activeTask(projectRef.current) ? 4000 : 8000);
+    }, activeTask(projectRef.current) || projectsRef.current.some((item) => videoEditLive(item)) ? 4000 : 8000);
 
     return () => {
       cancelled = true;
@@ -551,7 +686,7 @@ export function StudioApp() {
       window.removeEventListener("focus", onResume);
       window.removeEventListener("online", onResume);
     };
-  }, [project?.id, busy, generatingIds.length, Boolean(activeTask(project))]);
+  }, [project?.id, busy, generatingIds.length, Boolean(activeTask(project)), project?.videoEdit?.status]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -562,8 +697,10 @@ export function StudioApp() {
 
   useEffect(() => {
     if (!project) return;
+    const listedOnly = project.scriptText === "1" && project.scenes.length === 0;
+    const pastedSource = project.scriptSource?.trim() && !isFileScript(project.scriptName) && !project.song ? project.scriptSource : "";
     setScriptDraft(
-      readDraft(project.id) || (isFileScript(project.scriptName) || project.song ? "" : project.scriptText || ""),
+      readDraft(project.id) || (listedOnly || isFileScript(project.scriptName) || project.song ? "" : pastedSource || project.scriptText || ""),
     );
   }, [project?.id]);
 
@@ -676,7 +813,7 @@ export function StudioApp() {
   async function boot() {
     const [projectsRes, meRes] = await Promise.all([fetch("/api/projects"), fetch("/api/me")]);
     if (meRes.ok) setProfile((await meRes.json()) as Profile);
-    const list = (await projectsRes.json()) as Project[];
+    const list = mergeListedProjects(projectsRef.current, (await projectsRes.json()) as Project[]);
     const wanted = new URLSearchParams(window.location.search).get("p");
     const restored = wanted ? list.find((item) => item.id === wanted) : undefined;
     if (restored) {
@@ -780,12 +917,18 @@ export function StudioApp() {
     if (meRes.ok) setProfile((await meRes.json()) as Profile);
   }
 
-  async function run(mode: AgentMode) {
+  async function run(mode: AgentMode, options?: { fitToDuration?: boolean }) {
     const started = projectRef.current;
     if (!started) return;
     if (mode !== "produce" && busy && busyOwnerRef.current === started.id) return;
     const note = (text: string) => {
-      if (projectRef.current?.id === started.id) setStatus(text);
+      if (projectRef.current?.id !== started.id) return;
+      if (isScriptTooLongMessage(text)) {
+        setLengthNotice(text);
+        setStatus("");
+        return;
+      }
+      setStatus(text);
     };
     if (mode === "produce") {
       if (renderingOthers(started.id) >= MAX_CONCURRENT_RENDERS) {
@@ -797,6 +940,8 @@ export function StudioApp() {
       setPane("library");
       setStatus("Generating your video…");
     } else if (mode === "plan") {
+      dismissedLengthNotice.current = "";
+      setLengthNotice("");
       lockBusy(started.id);
       setStatus("Fitting the story to the length…");
     } else {
@@ -813,7 +958,7 @@ export function StudioApp() {
       const res = await fetch("/api/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: started.id, mode }),
+        body: JSON.stringify({ projectId: started.id, mode, fitToDuration: options?.fitToDuration === true }),
         signal: controller?.signal,
       });
       if (!res.ok) {
@@ -928,9 +1073,10 @@ export function StudioApp() {
     }
   }
 
-  async function selectProject(item: Project) {
+  async function selectProject(item: Project, src = "") {
     projectRef.current = item;
     setProject(item);
+    setPlaybackSrc(src);
     setStatus(projectAwaitingVideo(item) ? "Generating your video…" : "");
     const producing =
       item.workflowStep === "produce" &&
@@ -942,6 +1088,10 @@ export function StudioApp() {
     try {
       const latest = await loadProjectById(item.id, new AbortController().signal);
       if (latest) remember(latest);
+      const current = projectRef.current;
+      if (src && current?.id === item.id && projectDeliveredSrc(current) && current.workflowStep !== "produce") {
+        await patchProject({ workflowStep: "produce" });
+      }
     } catch {
       // Keep the cached project until the next sync.
     }
@@ -969,6 +1119,10 @@ export function StudioApp() {
           }),
         );
       }
+      return;
+    }
+    if ((current.workflowStep || "script") === "structure" && target === "script" && structureDraftRef.current.trim()) {
+      await saveStructure(structureDraftRef.current, "script");
       return;
     }
     setStatus("");
@@ -1158,46 +1312,106 @@ export function StudioApp() {
     setBusy(false);
   }
 
-  async function continueFromSong(brief: string) {
+  async function continueFromSong(brief: string, performance: SongPerformance) {
     if (!project || busy) return;
     if (!project.song) {
       setStatus("Upload a song first.");
       return;
     }
     setBusy(true);
-    await patchProject({ songBrief: brief.trim(), workflowStep: "setup" });
+    await patchProject({ songBrief: brief.trim(), songPerformance: performance, workflowStep: "setup" });
     setBusy(false);
   }
 
-  async function continueFromScript() {
+  async function continueFromScript(mode: "manual" | "automatic" = "manual") {
     if (!project || busy) return;
     const text = scriptDraft.trim();
-    const uploaded = isFileScript(project.scriptName) && Boolean(project.scriptText.trim());
-    if (!text && !uploaded) {
-      setStatus("Paste or upload a script first.");
-      return;
-    }
-    setBusy(true);
-    const scriptText = text || project.scriptText;
-    if (scriptText.trim()) {
+    const uploaded = mode === "manual" && isFileScript(project.scriptName) && Boolean((project.scriptSource || project.scriptText).trim());
+    if (mode === "automatic") {
+      if (!text) {
+        setStatus("Write a short concept first.");
+        return;
+      }
+      setBusy(true);
+      setStatus("");
       const saved = await fetch("/api/script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: project.id, text: scriptText, name: uploaded && !text ? project.scriptName : "pasted-script.txt" }),
+        body: JSON.stringify({ projectId: project.id, text, name: "concept.txt", storyMode: "automatic" }),
       });
-      const json = (await saved.json()) as { project?: Project; error?: string };
+      const json = (await saved.json().catch(() => ({}))) as { project?: Project; error?: string };
       if (!json.project) {
-        setStatus(json.error || "Couldn't save that script.");
+        setStatus(json.error || "Couldn't save that concept.");
         setBusy(false);
         return;
       }
       remember(json.project);
       writeDraft(json.project.id, "");
+      await patchProject({ workflowStep: "setup" });
+      setStatus("");
+      setBusy(false);
+      return;
+    }
+    if (!text && !uploaded) {
+      setStatus("Paste or upload a script first.");
+      return;
+    }
+    setBusy(true);
+    setStatus("Reading the document…");
+    const source = text || project.scriptSource || project.scriptText;
+    const saved = await fetch("/api/script/structure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: project.id,
+        text: source,
+        name: uploaded && !text ? project.scriptName : "pasted-script.txt",
+        storyMode: "manual",
+      }),
+    });
+    const json = (await saved.json().catch(() => ({}))) as { project?: Project; error?: string };
+    if (!json.project) {
+      setStatus(json.error || "Couldn't read that document.");
+      setBusy(false);
+      return;
+    }
+    remember(json.project);
+    writeDraft(json.project.id, "");
+    setStatus("");
+    setBusy(false);
+  }
+
+  async function saveStructure(text: string, next: "script" | "setup") {
+    const current = projectRef.current;
+    if (!current || busy) return;
+    const screenplay = text.trim();
+    if (!screenplay) {
+      setStatus("The structure is empty.");
+      return;
+    }
+    setBusy(true);
+    setStatus("");
+    const saved = await fetch("/api/script", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: current.id, text: screenplay, name: current.scriptName || "pasted-script.txt", quoteDialogue: true }),
+    });
+    const json = (await saved.json().catch(() => ({}))) as { project?: Project; error?: string };
+    if (!json.project) {
+      setStatus(json.error || "Couldn't save that structure.");
+      setBusy(false);
+      return;
+    }
+    remember(json.project);
+    if (next === "script") {
+      await patchProject({ workflowStep: "script" });
+      setBusy(false);
+      return;
     }
     const roster = await fetch("/api/cast-roster", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId: project.id }),
+      body: JSON.stringify({ projectId: current.id }),
     });
     const found = (await roster.json()) as { project?: Project; error?: string };
     if (found.project) remember(found.project);
@@ -1219,8 +1433,9 @@ export function StudioApp() {
   async function continueFromSetup() {
     const current = projectRef.current;
     if (!current || busy) return;
+    const seconds = current.targetDurationSeconds || 15;
     if (current.song) await patchProject({ workflowStep: "setup" });
-    else await patchProject({ targetDurationSeconds: current.targetDurationSeconds || 15, workflowStep: "setup" });
+    else await patchProject({ targetDurationSeconds: seconds, workflowStep: "setup" });
     await run("plan");
   }
 
@@ -1304,6 +1519,38 @@ export function StudioApp() {
     await beginProduce();
   }
 
+  async function submitVideoEdit(input: { mode: VideoEditMode; start: number; end: number; note: string; characters?: string[]; outputSeconds?: number; referenceFragment?: boolean }) {
+    const current = projectRef.current;
+    if (!current) return;
+    setEditBusy(true);
+    setEditError("");
+    try {
+      const response = await fetch("/api/video-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: current.id,
+          ...input,
+          sourcePath: playbackSrc || projectDeliveredSrc(current),
+        }),
+      });
+      const json = (await response.json().catch(() => ({}))) as { error?: string; project?: Project };
+      if (json.project && projectRef.current?.id === current.id) remember(json.project);
+      if (!response.ok) setEditError(json.error || "Couldn't start that edit.");
+      else {
+        setFolderId(current.id);
+        setLibraryZone("videos");
+        setPane("library");
+        setSidebarOpen(false);
+        void refreshWorkflowMinutes();
+      }
+    } catch {
+      setEditError("Couldn't start that edit.");
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
   async function beginProduce() {
     const current = projectRef.current;
     if (!current) return;
@@ -1374,6 +1621,18 @@ export function StudioApp() {
   }
 
   const history = useMemo(() => historyFromProjects(projects), [projects]);
+  const openFolder = useMemo(() => projects.find((item) => item.id === folderId) || null, [projects, folderId]);
+  const folderVideos = useMemo(() => (openFolder ? folderItems(openFolder) : []), [openFolder]);
+  const folderGenerating = useMemo<LibraryGenerating[]>(() => {
+    if (!openFolder || !videoEditLive(openFolder) || !openFolder.videoEdit) return [];
+    const job = openFolder.videoEdit;
+    const scene = job.mode === "add";
+    const number = (openFolder.clips || []).filter((clip) => (clip.kind === "scene") === scene).length + 1;
+    const title = scene ? `New scene ${number}` : `Edit ${number}`;
+    const seconds = scene ? job.outputSeconds || 8 : Math.max(4, Math.round((job.end || 0) - (job.start || 0)));
+    const kind = scene ? "scene" : "edit";
+    return [{ projectId: openFolder.id, title, duration: seconds, label: "Generating...", kind }];
+  }, [openFolder]);
   const drafts = useMemo<LibraryDraft[]>(
     () =>
       projects
@@ -1389,9 +1648,56 @@ export function StudioApp() {
     [projects],
   );
 
+  async function removeFolder(projectId: string) {
+    const target = projects.find((item) => item.id === projectId);
+    if (target?.ownerId && profile?.id && target.ownerId !== profile.id) {
+      setStatus("Couldn't delete that folder. Only the owner can.");
+      throw new Error("Couldn't delete that folder. Only the owner can.");
+    }
+    const res = await fetch(`/api/projects?id=${encodeURIComponent(projectId)}`, { method: "DELETE" });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      const message = json.error || "Couldn't delete that folder.";
+      setStatus(message);
+      throw new Error(message);
+    }
+    writeDraft(projectId, "");
+    setGeneratingIds((current) => current.filter((id) => id !== projectId));
+    const rest = projects.filter((item) => item.id !== projectId);
+    setProjects(rest);
+    if (folderId === projectId) setFolderId("");
+    if (projectRef.current?.id !== projectId) {
+      setStatus("");
+      return;
+    }
+    const next = rest[0];
+    if (next) {
+      projectRef.current = next;
+      setProject(next);
+      setScriptDraft(next.scriptText || "");
+      setStatus("");
+      return;
+    }
+    const created = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ style: "pixar" }),
+    });
+    const fresh = (await created.json().catch(() => null)) as Project | null;
+    if (fresh?.id) {
+      projectRef.current = fresh;
+      setProjects([fresh]);
+      setProject(fresh);
+      setScriptDraft("");
+    }
+    setStatus("");
+  }
+
   function leaveStudio(zone: LibraryZone) {
     const current = projectRef.current;
     const next = zone === "videos" && current && isDraftProject(current) ? "drafts" : zone;
+    if (next === "videos" && current && projectDeliveredSrc(current)) setFolderId(current.id);
+    else setFolderId("");
     setLibraryZone(next);
     setPane("library");
     setSidebarOpen(false);
@@ -1450,6 +1756,7 @@ export function StudioApp() {
       step: project.workflowStep || "script",
       zone: libraryZone,
       panel,
+      folderId,
     });
     if (!urlReadyRef.current) {
       urlReadyRef.current = true;
@@ -1462,8 +1769,13 @@ export function StudioApp() {
       }
       if (!params.get("p")) {
         const zone = zoneFromSearch(params);
+        const folder = params.get("folder") || "";
         if (zone !== libraryZone) {
           setLibraryZone(zone);
+          syncing = true;
+        }
+        if (folder !== folderId) {
+          setFolderId(folder);
           syncing = true;
         }
       }
@@ -1476,7 +1788,7 @@ export function StudioApp() {
     if (target === here) return;
     if (replace) window.history.replaceState(null, "", target);
     else window.history.pushState(null, "", target);
-  }, [pane, project?.id, project?.workflowStep, libraryZone, panel]);
+  }, [pane, project?.id, project?.workflowStep, libraryZone, panel, folderId]);
 
   useEffect(() => {
     function onPopState() {
@@ -1489,6 +1801,7 @@ export function StudioApp() {
       }, 2000);
       setPanel(open === "account" || open === "membership" || open === "credits" ? open : null);
       setLibraryZone(zoneFromSearch(params));
+      setFolderId(params.get("folder") || "");
       const found = id ? projectsRef.current.find((item) => item.id === id) : undefined;
       if (!found) {
         setPane("library");
@@ -1522,6 +1835,11 @@ export function StudioApp() {
   const locations = slotsOf(project, "location");
   const logos = slotsOf(project, "logo");
   const allSlots = [...charactersSlots, ...products, ...locations, ...logos];
+  function downloadNameFor(item: { projectId: string; title: string; badge?: string }) {
+    const projectTitle = projects.find((entry) => entry.id === item.projectId)?.title || item.title;
+    const label = item.badge === "Folder" || item.badge === "Video" ? "" : item.title;
+    return videoDownloadName(projectTitle, label);
+  }
 
   return (
     <div className="library-shell relative flex h-dvh overflow-hidden" data-style={project.style}>
@@ -1534,22 +1852,48 @@ export function StudioApp() {
           credits={credits}
           profile={profile}
           error={status && !busy && /couldn't|failed|error|stopped|request failed/i.test(status) ? status : ""}
-          onZone={setLibraryZone}
+          onZone={(next) => {
+            setLibraryZone(next);
+            setFolderId("");
+          }}
+          folder={
+            folderId && libraryZone === "videos"
+              ? {
+                  projectId: folderId,
+                  title: openFolder?.title || "Project",
+                  videos: folderVideos,
+                  generating: folderGenerating,
+                  error: openFolder?.videoEdit?.status === "error" ? openFolder.videoEdit.error || "" : "",
+                }
+              : null
+          }
+          onDeleteFolder={(projectId) => removeFolder(projectId)}
+          onFolderBack={() => setFolderId("")}
           onOpenDraft={(projectId) => {
             const found = projects.find((entry) => entry.id === projectId);
             if (found) void selectProject(found);
           }}
-          onPlay={(item) =>
+          onPlay={(item) => {
+            if (!folderId && item.badge === "Folder") {
+              setFolderId(item.projectId);
+              setLibraryZone("videos");
+              return;
+            }
             setExpanded({
               src: assetSrc(item.src),
               poster: item.poster ? assetSrc(item.poster) : undefined,
               label: item.title,
-              downloadName: videoDownloadName(item.title, item.index, item.parts),
-            })
-          }
-          onEdit={(projectId) => {
-            const found = projects.find((entry) => entry.id === projectId);
-            if (found) void selectProject(found);
+              downloadName: downloadNameFor(item),
+            });
+          }}
+          onEdit={(item) => {
+            if (!folderId && item.badge === "Folder") {
+              setFolderId(item.projectId);
+              setLibraryZone("videos");
+              return;
+            }
+            const found = projects.find((entry) => entry.id === item.projectId);
+            if (found) void selectProject(found, item.src);
           }}
           onCreate={() => void createNew()}
           onCreateSong={() => void createSong()}
@@ -1567,7 +1911,7 @@ export function StudioApp() {
           onCredits={() => setPanel("credits")}
           onLogout={() => void logout()}
           resolveSrc={assetSrc}
-          downloadName={(item) => videoDownloadName(item.title, item.index, item.parts)}
+          downloadName={downloadNameFor}
         />
       ) : (
       <div className="studio-dark relative flex min-h-0 min-w-0 flex-1">
@@ -1663,9 +2007,18 @@ export function StudioApp() {
             <DraftNavIcon />
             Drafts
           </button>
+          <button
+            type="button"
+            onClick={() => leaveStudio("teams")}
+            className="no-press flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--cf-muted)] hover:bg-black/[0.04] hover:text-[var(--cf-ink)]"
+          >
+            <TeamsNavIcon />
+            Teams
+          </button>
         </nav>
 
         <div className="px-3 pb-2">
+          <SidebarApiKeys />
           <CreditsWidget credits={credits} onBuy={() => setPanel("credits")} />
         </div>
 
@@ -1692,7 +2045,7 @@ export function StudioApp() {
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--cf-bg)]">
-        <header className="sticky top-0 z-20 border-b border-[var(--cf-line)] bg-[rgba(247,248,250,0.82)] px-3 py-4 backdrop-blur-xl md:px-6">
+        <header className="sticky top-0 z-20 border-b border-[var(--cf-line)] bg-[#f7f8fa] px-3 py-4 md:px-6">
           <div className="pointer-events-none absolute -top-16 left-10 h-40 w-80 rounded-full bg-[radial-gradient(circle,rgba(61,90,254,0.22),transparent_68%)] blur-3xl" />
           <div className="relative flex items-center gap-2 md:gap-3">
             <button type="button" className="no-press grid size-11 shrink-0 place-items-center rounded-xl border border-[var(--cf-line)] bg-[var(--cf-surface)] md:hidden" aria-label="Open menu" onClick={() => setSidebarOpen(true)}>
@@ -1706,7 +2059,7 @@ export function StudioApp() {
                 type="button"
                 disabled={working}
                 onClick={() => leaveStudio("drafts")}
-                className="no-press shrink-0 rounded-xl border border-black/10 bg-black/[0.04] px-3 py-2 text-sm hover:bg-black/[0.06] disabled:opacity-40"
+                className="no-press shrink-0 rounded-xl border border-black/10 bg-black/[0.04] px-2.5 py-2 text-xs hover:bg-black/[0.06] disabled:opacity-40 sm:px-3 sm:text-sm"
               >
                 Save to drafts
               </button>
@@ -1714,7 +2067,7 @@ export function StudioApp() {
             <button
               type="button"
               onClick={() => leaveStudio("videos")}
-              className="no-press shrink-0 rounded-xl border border-[var(--cf-line)] bg-[var(--cf-surface)] px-3 py-2 text-sm hover:bg-black/[0.04]"
+              className="no-press shrink-0 rounded-xl border border-[var(--cf-line)] bg-[var(--cf-surface)] px-2.5 py-2 text-xs hover:bg-black/[0.04] sm:px-3 sm:text-sm"
             >
               <span className="sm:hidden">Library</span>
               <span className="hidden sm:inline">Your videos</span>
@@ -1742,6 +2095,23 @@ export function StudioApp() {
               />
             ) : null}
             <div className="scroll-thin relative mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-y-auto overscroll-y-contain px-3 pb-24 md:px-6">
+          {status === "Reading the document…" ? (
+            <div className="absolute inset-0 z-10 grid place-items-center bg-[var(--bg)]/75 p-6">
+              <div className="w-full max-w-sm rounded-3xl border border-[var(--line)] bg-white px-6 py-8 text-center shadow-[0_12px_40px_rgba(28,25,23,0.08)]">
+                <div className="relative mx-auto grid size-16 place-items-center" aria-hidden="true">
+                  <span className="absolute inset-0 rounded-full border border-black/[0.08]" />
+                  <span className="absolute inset-0 animate-spin rounded-full border-2 border-transparent border-t-[#3d5afe] border-r-[#5b6cff] [animation-duration:1.1s]" />
+                  <span className="size-2.5 rounded-full bg-[#3d5afe] shadow-[0_0_18px_rgba(61,90,254,0.85)]" />
+                </div>
+                <p className="display mt-5 text-2xl">Building the structure</p>
+                <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Reading your file and building the video structure.</p>
+                <p className="mt-1 text-sm text-[var(--ink)]">This takes about 2 minutes, depending on the file size.</p>
+                <div className="relative mx-auto mt-5 h-1 w-40 overflow-hidden rounded-full bg-black/[0.06]">
+                  <span className="story-sweep absolute inset-y-0 left-0 w-16 rounded-full bg-[linear-gradient(90deg,#3d5afe,#5b6cff)]" />
+                </div>
+              </div>
+            </div>
+          ) : null}
           {working && step === "setup" ? (
             <div className="absolute inset-0 z-10 grid place-items-center bg-[var(--bg)]/75 p-6">
               <div className="w-full max-w-sm rounded-3xl border border-[var(--line)] bg-white px-6 py-8 text-center shadow-[0_12px_40px_rgba(28,25,23,0.08)]">
@@ -1774,7 +2144,23 @@ export function StudioApp() {
               onChange={setScriptDraft}
               onPickFile={() => fileRef.current?.click()}
               onClearFile={() => void clearScriptFile()}
-              onContinue={() => void continueFromScript()}
+              initialMode={project.storyMode}
+              onContinue={(mode) => void continueFromScript(mode)}
+              reading={status === "Reading the document…"}
+            />
+          ) : null}
+
+          {step === "structure" ? (
+            <StructureStep
+              key={project.id}
+              value={project.scriptText === "1" ? "" : project.scriptText}
+              recommendedSeconds={project.recommendedDurationSeconds}
+              busy={working}
+              onBack={(text) => void saveStructure(text, "script")}
+              onContinue={(text) => void saveStructure(text, "setup")}
+              onDraft={(text) => {
+                structureDraftRef.current = text;
+              }}
             />
           ) : null}
 
@@ -1794,7 +2180,7 @@ export function StudioApp() {
               onProductsChanged={(next) => remember(next)}
               onOpenProducts={() => leaveStudio("products")}
               onUseScript={() => void (project.song ? clearScriptFile() : patchProject({ workflowStep: "script" }))}
-              onContinue={(brief) => void continueFromSong(brief)}
+              onContinue={(brief) => void continueFromSong(brief, "voiceover")}
             />
           ) : null}
 
@@ -1806,7 +2192,7 @@ export function StudioApp() {
               locations={locations}
               logos={logos}
               busy={working}
-              onBack={() => void patchProject({ workflowStep: project.song ? "song" : "script" })}
+              onBack={() => void patchProject({ workflowStep: project.song ? "song" : project.storyMode === "automatic" || !project.scriptSource ? "script" : "structure" })}
               onStyle={changeStyle}
               onLanguage={changeLanguage}
               onAspect={changeAspect}
@@ -1854,6 +2240,7 @@ export function StudioApp() {
           {step === "produce" ? (
             <ProduceStep
               project={project}
+              source={playbackSrc}
               busy={working || generatingIds.includes(project.id)}
               status={status}
               creditCost={generationCreditCost(project)}
@@ -1863,6 +2250,14 @@ export function StudioApp() {
               onNotifyMe={() => void enableReadyNotify()}
               onGenerate={() => void beginProduce()}
               onExpand={(item) => setExpanded(item)}
+              edit={{
+                characters: project.characters.filter((character) => character.name.trim() && !character.isExtra).map((character) => character.name.trim()),
+                busy: editBusy || videoEditLive(project),
+                message: "",
+                error: editError || (project.videoEdit?.status === "error" ? project.videoEdit.error || "" : ""),
+                projectId: project.id,
+                onSubmit: (input) => void submitVideoEdit(input),
+              }}
             />
           ) : null}
 
@@ -1932,6 +2327,39 @@ export function StudioApp() {
       {panel === "membership" ? <MembershipPanel onClose={closePanel} /> : null}
       <KieKeyGate />
 
+      {lengthNotice ? (
+        <div className="studio-dark fixed inset-0 z-50 grid place-items-center bg-black/60 p-3">
+          <div className="w-full max-w-md rounded-3xl border border-[var(--cf-line)] bg-[var(--cf-surface)] p-5 shadow-2xl">
+            <h3 className="display text-2xl">This script is too long</h3>
+            <p className="mt-2 text-sm leading-6 text-[var(--cf-ink)]">These lines need more time than this length. Change the structure yourself, or let the AI fit the whole story into it.</p>
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  dismissedLengthNotice.current = lengthNotice;
+                  setLengthNotice("");
+                  void patchProject({ workflowStep: "structure" });
+                }}
+                className="btn-secondary rounded-xl px-5 py-2.5 text-sm font-medium"
+              >
+                Manually change it
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissedLengthNotice.current = lengthNotice;
+                  setLengthNotice("");
+                  void run("plan", { fitToDuration: true });
+                }}
+                className="btn-primary rounded-xl bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] px-5 py-2.5 text-sm font-medium text-white"
+              >
+                Let AI adapt it
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {panel === "credits" ? (
         <div className="studio-dark fixed inset-0 z-50 grid place-items-center bg-black/60 p-3">
           <div className="max-h-[min(92vh,760px)] w-full max-w-md overflow-y-auto rounded-3xl border border-[var(--cf-line)] bg-[var(--cf-surface)] p-5 shadow-2xl">
@@ -1990,7 +2418,7 @@ export function StudioApp() {
 
       {expanded ? (
         <div
-          className="no-press fixed inset-0 z-50 grid place-items-center bg-black/80 p-4 backdrop-blur-md sm:p-8"
+          className="no-press fixed inset-0 z-50 grid place-items-center bg-black/90 p-3 sm:p-8"
           onClick={() => setExpanded(null)}
         >
           <div className="theater-in flex max-h-full w-full max-w-5xl flex-col items-center gap-4" onClick={(event) => event.stopPropagation()}>
@@ -2001,7 +2429,8 @@ export function StudioApp() {
               controls
               autoPlay
               playsInline
-              className="max-h-[min(78vh,860px)] w-full rounded-2xl bg-black object-contain shadow-[0_40px_80px_rgba(12,12,12,0.14)]"
+              preload="metadata"
+              className="max-h-[min(72vh,860px)] w-full rounded-2xl bg-black object-contain"
             />
             <div className="flex w-full flex-col items-center gap-2 sm:flex-row sm:justify-center sm:gap-3">
               <a
@@ -2094,6 +2523,8 @@ function ScriptStep({
   onPickFile,
   onClearFile,
   onContinue,
+  reading,
+  initialMode,
 }: {
   scriptName: string;
   fileAttached: boolean;
@@ -2103,14 +2534,18 @@ function ScriptStep({
   onChange: (value: string) => void;
   onPickFile: () => void;
   onClearFile: () => void;
-  onContinue: () => void;
+  onContinue: (mode: "manual" | "automatic") => void;
+  reading?: boolean;
+  initialMode?: "manual" | "automatic";
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
+  const [mode, setMode] = useState<"manual" | "automatic">(initialMode === "automatic" ? "automatic" : "manual");
   const infoRef = useRef<HTMLDivElement>(null);
+  const automatic = mode === "automatic";
   const typing = Boolean(value.trim());
   const uploadLocked = busy || typing;
-  const pasteLocked = busy || fileAttached;
-  const canContinue = fileAttached || typing;
+  const pasteLocked = busy || (!automatic && fileAttached);
+  const canContinue = automatic ? typing : fileAttached || typing;
 
   useEffect(() => {
     if (!infoOpen) return;
@@ -2125,7 +2560,7 @@ function ScriptStep({
     <div className="rise-in flex flex-1 flex-col">
       <div ref={infoRef}>
         <div className="flex flex-wrap items-center gap-3">
-          <h3 className="display text-3xl md:text-4xl">Add the script</h3>
+          <h3 className="display text-3xl md:text-4xl">{automatic ? "Write a concept" : "Add the script"}</h3>
           <button
             type="button"
             aria-label="Script input info"
@@ -2142,7 +2577,7 @@ function ScriptStep({
         </div>
         {infoOpen ? (
           <div className="mt-3 w-full max-w-md rounded-2xl border border-[var(--cf-line)] bg-[var(--cf-surface-2)] p-4 text-sm leading-6 shadow-[0_18px_50px_rgba(12,12,12,0.1)]">
-            <p>You can add the script in only one way: upload a PDF or Word file, or type the text. Not both.</p>
+            <p>{automatic ? "Automatic takes a short concept. The scenes are written for the length you choose." : "Manual takes the full script: upload a PDF or Word file, or type the text. Not both."}</p>
             <button
               type="button"
               onClick={() => setInfoOpen(false)}
@@ -2153,8 +2588,40 @@ function ScriptStep({
           </div>
         ) : null}
       </div>
-      <p className="mt-1 text-sm text-[var(--muted)]">Upload a PDF or Word file, or type the script.</p>
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setMode("automatic")}
+          className={`rounded-xl px-3 py-2.5 text-sm font-medium ${
+            automatic
+              ? "bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] text-white"
+              : "border border-black/10 bg-black/[0.04] text-[var(--cf-ink)]"
+          }`}
+        >
+          Automatic
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setMode("manual")}
+          className={`rounded-xl px-3 py-2.5 text-sm font-medium ${
+            automatic
+              ? "border border-black/10 bg-black/[0.04] text-[var(--cf-ink)]"
+              : "bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] text-white"
+          }`}
+        >
+          Manual
+        </button>
+      </div>
+      <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
+        {automatic
+          ? "A few ideas, not a storyboard. The length you choose is the length, and the scenes are written for it."
+          : "Paste the times, the pictures, and the lines. The length you choose is the length. Those pictures and lines are fitted into it."}
+      </p>
+      {reading ? <p className="mt-3 text-sm text-[var(--ink)]">Reading the document and building the video structure.</p> : null}
 
+      {automatic ? null : (
       <button
         type="button"
         onClick={onPickFile}
@@ -2172,19 +2639,20 @@ function ScriptStep({
         <span className="text-sm font-medium">{fileAttached ? scriptName : "Upload PDF or Word"}</span>
         <span className="text-xs text-[var(--muted)]">{fileAttached ? "File attached" : ".pdf, .doc, .docx"}</span>
       </button>
-      {fileAttached ? (
+      )}
+      {!automatic && fileAttached ? (
         <button type="button" disabled={busy} onClick={onClearFile} className="btn-secondary mt-2 self-start rounded-full px-3 py-1.5 text-xs">
           Remove file
         </button>
       ) : null}
 
-      <label className="mt-4 text-xs font-medium text-[var(--muted)]">or type it here</label>
+      <label className="mt-4 text-xs font-medium text-[var(--muted)]">{automatic ? "The concept" : "or type it here"}</label>
       <textarea
         ref={textareaRef}
         value={value}
         disabled={pasteLocked}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={fileAttached ? "Remove the file to type the script instead." : "Type or paste the full script or storyboard…"}
+        placeholder={automatic ? "Who it is for, what happens, and the change. A few lines." : fileAttached ? "Remove the file to type the script instead." : "Type or paste the full script or storyboard…"}
         className="mt-1.5 min-h-[140px] max-h-[220px] w-full resize-none overflow-y-auto rounded-[20px] border border-[var(--cf-line)] bg-[var(--cf-surface)] px-4 py-3 text-sm leading-6 outline-none placeholder:text-[var(--cf-muted)] disabled:cursor-not-allowed disabled:opacity-50"
       />
 
@@ -2192,7 +2660,61 @@ function ScriptStep({
         <button
           type="button"
           disabled={busy || !canContinue}
-          onClick={onContinue}
+          onClick={() => onContinue(mode)}
+          className="btn-primary rounded-xl bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] px-5 py-2.5 text-sm font-medium text-white shadow-[0_10px_28px_rgba(61,90,254,0.28)] disabled:opacity-40"
+        >
+          {reading ? "Reading…" : busy ? "Working…" : "Continue"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StructureStep({
+  value,
+  recommendedSeconds,
+  busy,
+  onBack,
+  onContinue,
+  onDraft,
+}: {
+  value: string;
+  recommendedSeconds?: number;
+  busy: boolean;
+  onBack: (text: string) => void;
+  onContinue: (text: string) => void;
+  onDraft: (text: string) => void;
+}) {
+  const [text, setText] = useState(value);
+  const ready = Boolean(text.trim());
+  useEffect(() => {
+    onDraft(text);
+  }, [onDraft, text]);
+
+  return (
+    <div className="rise-in flex flex-1 flex-col">
+      <h3 className="display text-3xl md:text-4xl">Video structure</h3>
+      <p className="mt-1 text-sm text-[var(--muted)]">
+        Built from your document. Change any line that should be different, then continue to setup.
+      </p>
+      {typeof recommendedSeconds === "number" ? (
+        <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-[var(--muted)]">
+          <span aria-hidden="true" className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-current text-[10px] font-semibold leading-none">i</span>
+          <span>Recommended duration: {recommendedClock(recommendedSeconds)}. This length is already set. You can make it shorter or longer in setup.</span>
+        </p>
+      ) : null}
+      <textarea
+        value={text}
+        disabled={busy}
+        onChange={(event) => setText(event.target.value)}
+        className="mt-4 min-h-[420px] w-full flex-1 resize-y rounded-[20px] border border-[var(--cf-line)] bg-[var(--cf-surface)] px-4 py-3 text-sm leading-6 outline-none disabled:opacity-60"
+      />
+      <div className="mt-auto flex items-center justify-between pt-6">
+        <BackButton disabled={busy} onClick={() => onBack(text)} />
+        <button
+          type="button"
+          disabled={busy || !ready}
+          onClick={() => onContinue(text)}
           className="btn-primary rounded-xl bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] px-5 py-2.5 text-sm font-medium text-white shadow-[0_10px_28px_rgba(61,90,254,0.28)] disabled:opacity-40"
         >
           {busy ? "Working…" : "Continue"}
@@ -2274,6 +2796,17 @@ function SongStep({
         </button>
       ) : null}
 
+      <p className="mb-2 mt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Song on screen</p>
+      <Segmented
+        value="voiceover"
+        options={[
+          { id: "voiceover", label: "Voiceover" },
+          { id: "lipsync", label: "Lipsync", disabled: true, note: "Coming soon" },
+        ]}
+        onChange={() => undefined}
+      />
+      <p className="mt-2 text-xs text-[var(--muted)]">The song plays over the picture. Nobody sings and nobody mouths the words.</p>
+
       <p className="mb-2 mt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Product</p>
       <SavedProductPicker
         projectId={projectId}
@@ -2307,6 +2840,11 @@ function SongStep({
       </div>
     </div>
   );
+}
+
+function recommendedClock(seconds: number) {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 function SetupStep({
@@ -2377,18 +2915,16 @@ function SetupStep({
               onChange={(value) => onStyle(value as VisualStyle)}
             />
           </div>
-          <div>
-            <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Language</p>
-            <Segmented
-              value={project.dialogueLanguage === "spanish" ? "spanish" : "english"}
-              options={[
-                { id: "english", label: "English" },
-                { id: "spanish", label: "Español" },
-              ]}
-              onChange={(value) => onLanguage(value === "spanish" ? "spanish" : "english")}
+          <div className="sm:col-span-2">
+            <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Dialogue</p>
+            <p className="mb-2 text-xs text-[var(--muted)]">Spoken lines use this language. It follows the dialogue already in your script. Action stays in English.</p>
+            <DialogueLanguagePicker
+              wide
+              value={isDialogueLanguage(project.dialogueLanguage) ? project.dialogueLanguage : "english"}
+              onChange={onLanguage}
             />
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Format</p>
             <AspectPicker value={project.aspectRatio || "16:9"} onChange={onAspect} />
           </div>
@@ -2396,6 +2932,12 @@ function SetupStep({
         {project.song ? null : (
           <div className="mt-4">
             <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Length</p>
+            {typeof project.recommendedDurationSeconds === "number" ? (
+              <p className="mb-2 flex items-start gap-2 text-xs leading-relaxed text-[var(--muted)]">
+                <span aria-hidden="true" className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-current text-[10px] font-semibold leading-none">i</span>
+                <span>Recommended duration: {recommendedClock(project.recommendedDurationSeconds)}. This length fits the story. You can make it shorter or longer.</span>
+              </p>
+            ) : null}
             <DurationField value={project.targetDurationSeconds || 15} disabled={busy} onChange={onDuration} />
             <p className="mt-2 text-xs text-[var(--muted)]">
               Each take is at most 30s. A 15s beat stays 15s, and the next beat fills the rest of the take.
@@ -2407,7 +2949,7 @@ function SetupStep({
       {project.song ? null : (
       <section className="setup-card">
         <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">
-          Characters · up to 4
+          Characters · up to 8
         </p>
         <p className="mt-1 mb-3 text-xs text-[var(--muted)]">
           {castOptions.length
@@ -2440,7 +2982,7 @@ function SetupStep({
       {project.song ? null : (
         <section className="setup-card">
           <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Product</p>
-          <p className="mt-1 mb-3 text-xs text-[var(--muted)]">Choose a product you already saved. Up to 3.</p>
+          <p className="mt-1 mb-3 text-xs text-[var(--muted)]">Choose one product you already saved.</p>
           <SavedProductPicker
             projectId={project.id}
             selectedIds={products.map((slot) => slot.savedProductId || "").filter(Boolean)}
@@ -2753,8 +3295,11 @@ function ProduceStep({
   onNotifyMe,
   onGenerate,
   onExpand,
+  edit,
+  source = "",
 }: {
   project: Project;
+  source?: string;
   busy: boolean;
   status: string;
   creditCost: number;
@@ -2764,8 +3309,16 @@ function ProduceStep({
   onNotifyMe: () => void;
   onGenerate: () => void;
   onExpand: (item: { src: string; poster?: string; label?: string; downloadName?: string }) => void;
+  edit?: {
+    characters: string[];
+    busy: boolean;
+    message: string;
+    error: string;
+    projectId: string;
+    onSubmit: (input: { mode: VideoEditMode; start: number; end: number; note: string; characters?: string[]; outputSeconds?: number; referenceFragment?: boolean }) => void;
+  };
 }) {
-  const delivered = projectDeliveredSrc(project);
+  const delivered = source || projectDeliveredSrc(project);
   const awaiting = projectAwaitingVideo(project) || projectIsGenerating(project);
   const working = busy || awaiting;
   const done = Boolean(delivered) && !working;
@@ -2775,7 +3328,7 @@ function ProduceStep({
     project.targetDurationSeconds ||
     project.batches.reduce((sum, batch) => sum + (batch.duration || 0), 0) ||
     15;
-  const poster = project.batches.find((batch) => batch.framePublicPath)?.framePublicPath;
+  const poster = stillFor(delivered, project.batches.find((batch) => batch.framePublicPath)?.framePublicPath);
   const heading = done ? "Your video" : working ? "Generating your video" : "Generate your video";
 
   return (
@@ -2787,6 +3340,8 @@ function ProduceStep({
             <p className="mt-1 text-sm text-[var(--muted)]">
               You can leave this page, or lose connection. The video still finishes and shows up in Your videos.
             </p>
+          ) : done && edit?.busy ? (
+            <p className="mt-1 text-sm text-[var(--muted)]">You can leave this page. It keeps generating in the folder.</p>
           ) : done ? null : (
             <p className="mt-1 text-sm text-[var(--muted)]">The cast is approved. Generate when you are ready.</p>
           )}
@@ -2805,8 +3360,8 @@ function ProduceStep({
         ) : null}
       </div>
       {working && notifyHint ? <p className="text-right text-xs text-[var(--muted)]">{notifyHint}</p> : null}
-      {!working && (status || project.produceError) ? (
-        <p className="text-sm text-[var(--danger)]">{status || project.produceError}</p>
+      {!working && shownProduceStatus(status, project.produceError) ? (
+        <p className="text-sm text-[var(--danger)]">{shownProduceStatus(status, project.produceError)}</p>
       ) : null}
 
       <div>
@@ -2831,6 +3386,7 @@ function ProduceStep({
                   })
               : undefined
           }
+          edit={done && edit ? edit : undefined}
         />
       </div>
 
@@ -2890,21 +3446,30 @@ function Segmented({
   onChange,
 }: {
   value: string;
-  options: Array<{ id: string; label: string }>;
+  options: Array<{ id: string; label: string; disabled?: boolean; note?: string }>;
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="flex h-11 w-full items-center rounded-full bg-black/[0.04] p-[3px]">
+    <div className="flex min-h-11 w-full items-center rounded-full bg-black/[0.04] p-[3px]">
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
-          onClick={() => onChange(option.id)}
-          className={`h-full flex-1 rounded-full px-2 text-[12px] font-medium leading-none sm:px-3 sm:text-[13px] ${
-            value === option.id ? "bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] text-white shadow-[0_8px_18px_rgba(61,90,254,0.28)]" : "text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+          disabled={option.disabled}
+          onClick={() => {
+            if (option.disabled) return;
+            onChange(option.id);
+          }}
+          className={`flex h-full min-h-10 flex-1 flex-col items-center justify-center rounded-full px-2 text-[12px] font-medium leading-none sm:px-3 sm:text-[13px] disabled:cursor-not-allowed ${
+            value === option.id
+              ? "bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] text-white shadow-[0_8px_18px_rgba(61,90,254,0.28)]"
+              : option.disabled
+                ? "text-[var(--cf-muted)] opacity-55"
+                : "text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
           }`}
         >
-          {option.label}
+          <span>{option.label}</span>
+          {option.note ? <span className="mt-0.5 text-[9px] font-medium uppercase tracking-[0.12em]">{option.note}</span> : null}
         </button>
       ))}
     </div>
@@ -3209,6 +3774,16 @@ function CloneNavIcon() {
   );
 }
 
+function TeamsNavIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="6" cy="5.2" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="11" cy="6" r="1.4" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M2.8 12.2c.4-1.7 1.7-2.6 3.2-2.6s2.8.9 3.2 2.6M9.2 9.8c1 .2 1.8.8 2.2 1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function DraftNavIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -3301,6 +3876,7 @@ function VideoStage({
   parts,
   downloadName,
   onExpand,
+  edit,
 }: {
   title: string;
   aspect: AspectRatio;
@@ -3314,26 +3890,40 @@ function VideoStage({
   parts?: number;
   downloadName?: string;
   onExpand?: () => void;
+  edit?: {
+    characters: string[];
+    busy: boolean;
+    message: string;
+    error: string;
+    projectId: string;
+    onSubmit: (input: { mode: VideoEditMode; start: number; end: number; note: string; characters?: string[]; outputSeconds?: number; referenceFragment?: boolean }) => void;
+  };
 }) {
   const tall = aspect === "9:16";
   const ready = Boolean(src);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const [length, setLength] = useState(duration);
+  useEffect(() => {
+    setLength(duration);
+  }, [src, duration]);
 
   async function enterFullScreen() {
     const video = videoRef.current as
       | (HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitRequestFullscreen?: () => void })
       | null;
+    const stage = (edit ? frame : video) as (HTMLElement & { webkitRequestFullscreen?: () => void }) | null;
     try {
-      if (video?.requestFullscreen) {
-        await video.requestFullscreen();
+      if (stage?.requestFullscreen) {
+        await stage.requestFullscreen();
         return;
       }
       if (video?.webkitEnterFullscreen) {
         video.webkitEnterFullscreen();
         return;
       }
-      if (video?.webkitRequestFullscreen) {
-        video.webkitRequestFullscreen();
+      if (stage?.webkitRequestFullscreen) {
+        stage.webkitRequestFullscreen();
         return;
       }
     } catch {
@@ -3356,26 +3946,33 @@ function VideoStage({
             {part && parts ? (
               <span className="rounded-full bg-black/[0.06] px-2.5 py-1">Part {part} of {parts}</span>
             ) : null}
-            <span className="rounded-full bg-black/[0.06] px-2.5 py-1">{duration}s</span>
+            <span className="rounded-full bg-black/[0.06] px-2.5 py-1">{Math.max(1, Math.round(length || duration))}s</span>
             <span className="rounded-full bg-black/[0.06] px-2.5 py-1 uppercase">{styleName}</span>
             <span className="rounded-full bg-black/[0.06] px-2.5 py-1">{aspect}</span>
           </div>
 
           <div
+            ref={setFrame}
             className={`relative overflow-hidden rounded-2xl bg-black ring-1 ring-white/10 sm:rounded-[24px] ${
-              tall ? "mx-auto w-full max-w-[220px] sm:max-w-[280px] md:max-w-[320px]" : "w-full"
+              tall ? "mx-auto w-full max-w-[min(78vw,320px)]" : "w-full"
             }`}
             style={{ aspectRatio: tall ? "9 / 16" : "16 / 9" }}
           >
             {ready ? (
               <video
+                key={src}
                 ref={videoRef}
                 src={src}
                 poster={poster}
-                controls
+                controls={!edit}
                 playsInline
                 preload="metadata"
+                controlsList="nodownload"
                 className="h-full w-full object-contain"
+                onLoadedMetadata={(event) => {
+                  const next = event.currentTarget.duration;
+                  if (Number.isFinite(next) && next > 0) setLength(next);
+                }}
               />
             ) : poster ? (
               <>
@@ -3437,6 +4034,20 @@ function VideoStage({
               </span>
             )}
           </div>
+          {ready && edit ? (
+            <VideoEditor
+              duration={length || duration}
+              src={src}
+              characters={edit.characters}
+              busy={edit.busy}
+              message={edit.message}
+              error={edit.error}
+              projectId={edit.projectId}
+              videoRef={videoRef}
+              frame={frame}
+              onSubmit={edit.onSubmit}
+            />
+          ) : null}
         </div>
       </div>
     </article>

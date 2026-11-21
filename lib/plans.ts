@@ -1,4 +1,4 @@
-export type PlanKind = "monthly" | "topup" | "intro" | "dfy" | "legacy";
+export type PlanKind = "monthly" | "topup" | "intro" | "dfy" | "legacy" | "seat" | "edit";
 
 export type Plan = {
   id: string;
@@ -95,11 +95,13 @@ function minutePlan(minutes: number, price: number, whopPlanId: string, kind: "m
   };
 }
 
+export const FREE_TRIAL_SECONDS = 90;
+
 export const MEMBERSHIP_MINUTES: Array<Plan & { minutes: number }> = [
   minutePlan(5, 9.99, "plan_VKR9Kyz2NlLFs", "monthly"),
-  minutePlan(10, 19.99, "plan_1VhyW1qVWrq6B", "monthly"),
-  minutePlan(30, 54.99, "plan_iU8eh9SCxNXmP", "monthly"),
-  minutePlan(60, 99.99, "plan_O481kXlGPGIt5", "monthly"),
+  minutePlan(20, 39.9, "plan_yDkc6yT4OEGz0", "monthly"),
+  minutePlan(40, 69.9, "plan_S6nccT2SjezCl", "monthly"),
+  minutePlan(60, 99.9, "plan_O481kXlGPGIt5", "monthly"),
   minutePlan(120, 209.99, "plan_jkcys0UUPvgAg", "monthly"),
   minutePlan(180, 299.99, "plan_Ui3JdSRbeVSrd", "monthly"),
   minutePlan(300, 499.99, "plan_Dh1OTFaT7s4JQ", "monthly"),
@@ -110,6 +112,11 @@ export const MEMBERSHIP_MINUTES: Array<Plan & { minutes: number }> = [
   minutePlan(800, 1249.99, "plan_pwgFf2GxhXaR5", "monthly"),
   minutePlan(900, 1399.99, "plan_cpIFWA4vaw6tl", "monthly"),
   minutePlan(1000, 1549.99, "plan_HlIdOFPLQ7hXS", "monthly"),
+];
+
+const RETIRED_MINUTE_PLANS: Array<Plan & { minutes: number }> = [
+  minutePlan(10, 19.99, "plan_1VhyW1qVWrq6B", "monthly"),
+  minutePlan(30, 54.99, "plan_iU8eh9SCxNXmP", "monthly"),
 ];
 
 export const LANDING_MINUTES = MEMBERSHIP_MINUTES.filter((plan) => plan.minutes <= 60);
@@ -183,12 +190,78 @@ const LEGACY_PLANS: Plan[] = [
   { id: "agency", name: "Agency", price: 199.99, seconds: 720, perCredit: "", blurb: "", kind: "legacy", whopPlanId: "plan_K4ONYZwAMa4r2", purchaseUrl: "https://whop.com/checkout/plan_K4ONYZwAMa4r2" },
 ];
 
+export const EDIT_SECOND_PACKS: Plan[] = [
+  {
+    id: "edit60",
+    name: "60 edit seconds",
+    price: 4.99,
+    seconds: 60,
+    perCredit: "",
+    blurb: "60 more seconds of edits, added to your plan.",
+    kind: "edit",
+    whopPlanId: "plan_wi87xOMf7S1HA",
+    purchaseUrl: "https://whop.com/checkout/plan_wi87xOMf7S1HA",
+  },
+  {
+    id: "edit120",
+    name: "120 edit seconds",
+    price: 8.99,
+    seconds: 120,
+    perCredit: "",
+    blurb: "120 more seconds of edits, added to your plan.",
+    kind: "edit",
+    whopPlanId: "plan_wGvd5GmgUPU4A",
+    purchaseUrl: "https://whop.com/checkout/plan_wGvd5GmgUPU4A",
+  },
+  {
+    id: "edit300",
+    name: "300 edit seconds",
+    price: 19.99,
+    seconds: 300,
+    perCredit: "",
+    blurb: "300 more seconds of edits, added to your plan.",
+    kind: "edit",
+    whopPlanId: "plan_VEFK2dGWEExVr",
+    purchaseUrl: "https://whop.com/checkout/plan_VEFK2dGWEExVr",
+  },
+];
+
+export const SEAT_PLAN: Plan = {
+  id: "seat",
+  name: "Extra seat",
+  price: 9.99,
+  seconds: 0,
+  perCredit: "",
+  blurb: "One extra seat each month, added to your plan.",
+  kind: "seat",
+  whopPlanId: "plan_PhPgUhy3HWYi3",
+  purchaseUrl: "https://whop.com/checkout/plan_PhPgUhy3HWYi3",
+};
+
+export function includedSeats(planId: string) {
+  const plan = planById(planId);
+  const minutes = plan && "minutes" in plan ? Number((plan as { minutes?: number }).minutes) : 0;
+  if (minutes >= 60) return 3;
+  if (minutes >= 30) return 2;
+  return 1;
+}
+
 function catalog() {
-  return [...MONTHLY_PLANS, ...MEMBERSHIP_MINUTES, ...MINUTE_TOPUPS, ...TOPUP_PLANS, INTRO_OFFER, ...DFY_PLANS, ...LEGACY_PLANS];
+  return [...MONTHLY_PLANS, ...MEMBERSHIP_MINUTES, ...RETIRED_MINUTE_PLANS, ...MINUTE_TOPUPS, ...TOPUP_PLANS, INTRO_OFFER, ...DFY_PLANS, ...LEGACY_PLANS, SEAT_PLAN, ...EDIT_SECOND_PACKS];
 }
 
 export function planById(id: string) {
   return catalog().find((plan) => plan.id === id);
+}
+
+export function includedEditSeconds(planId: string) {
+  const plan = planById(planId);
+  if (!plan || plan.kind === "topup" || plan.kind === "seat" || plan.kind === "edit" || plan.kind === "dfy") return 0;
+  if (plan.price >= 99) return 180;
+  if (plan.price >= 54.9) return 90;
+  if (plan.price >= 19) return 45;
+  if (plan.price >= 9) return 30;
+  return 0;
 }
 
 export function planWhopId(plan: Plan) {
