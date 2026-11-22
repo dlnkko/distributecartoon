@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "whop": {
+      "type": "http",
+      "url": "https://mcp.whop.com/mcp"
+    },
+    "whop-docs": {
+      "type": "http",
+      "url": "https://docs.whop.com/mcp"
+    }
+  }
+}
