@@ -7,6 +7,18 @@
     "whop-docs": {
       "type": "http",
       "url": "https://docs.whop.com/mcp"
+    },
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=vqbdomcacsdivskkmqsp"
+    },
+    "vercel": {
+      "type": "http",
+      "url": "https://mcp.vercel.com"
+    },
+    "firecrawl": {
+      "type": "http",
+      "url": "https://mcp.firecrawl.dev/v2/mcp-oauth"
     }
   }
 }
