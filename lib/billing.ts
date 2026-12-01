@@ -142,9 +142,52 @@ export async function setMembershipStatus(userId: string, status: string, plan =
 const LIVE_MEMBERSHIP = new Set(["active", "trialing", "past_due", "canceling"]);
 const PAID_MEMBERSHIP = new Set(["active", "trialing", "past_due", "canceling", "completed"]);
 
-async function whopMembershipFor(userId: string, _paymentId: string | null, _membershipId: string | null) {
+type RawMembership = {
+  id: string;
+  plan_id: string;
+  status: string;
+  cancel_at_period_end?: boolean | null;
+  current_period_end?: string | null;
+  metadata?: unknown;
+};
+
+function asWhopMembership(item: RawMembership): WhopMembership {
+  return {
+    id: item.id,
+    plan_id: item.plan_id,
+    status: item.status,
+    cancel_at_period_end: Boolean(item.cancel_at_period_end),
+    current_period_end: item.current_period_end || null,
+    metadata: (item.metadata || {}) as Record<string, unknown>,
+  };
+}
+
+// The membership id we saved at checkout is the reliable link to Whop. The
+// company key can list memberships without the metadata we stored on them, so
+// a search by user_id alone can miss a live subscription.
+async function savedWhopMembership(userId: string, membershipId: string | null) {
+  if (!membershipId || !membershipId.startsWith("mem_")) return null;
+  let item: RawMembership;
+  try {
+    item = (await whopClient().memberships.retrieve({ id: membershipId })) as unknown as RawMembership;
+  } catch (error) {
+    console.warn("whop membership lookup failed", membershipId, error instanceof Error ? error.message : error);
+    return null;
+  }
+  const metadata = (item.metadata || {}) as Record<string, unknown>;
+  const owner = String(metadata.user_id || "");
+  if (owner && owner !== userId) return null;
+  const bought = planById(String(metadata.plan || "")) || planByWhop(item.plan_id);
+  if (bought?.kind !== "monthly") return null;
+  return asWhopMembership(item);
+}
+
+async function whopMembershipFor(userId: string, _paymentId: string | null, membershipId: string | null) {
   const { apiKey, companyId } = whopConfig();
-  if (!apiKey || !companyId || !userId) return null;
+  if (!apiKey || !userId) return null;
+  const saved = await savedWhopMembership(userId, membershipId);
+  if (saved) return saved;
+  if (!companyId) return null;
   const client = whopClient();
   let page = await client.memberships.list({ account_id: companyId, first: 50, direction: "desc" });
   for (let i = 0; i < 4; i++) {
@@ -153,14 +196,7 @@ async function whopMembershipFor(userId: string, _paymentId: string | null, _mem
       if (String(metadata.user_id || "") !== userId) continue;
       const bought = planById(String(metadata.plan || "")) || planByWhop(item.plan_id);
       if (bought?.kind !== "monthly" || !LIVE_MEMBERSHIP.has(item.status)) continue;
-      return {
-        id: item.id,
-        plan_id: item.plan_id,
-        status: item.status,
-        cancel_at_period_end: Boolean(item.cancel_at_period_end),
-        current_period_end: item.current_period_end || null,
-        metadata,
-      } satisfies WhopMembership;
+      return asWhopMembership(item);
     }
     if (!page.hasNextPage()) break;
     page = await page.getNextPage();
@@ -401,9 +437,18 @@ export async function cancelMembership(userId: string) {
   const remote = await whopMembershipFor(userId, local?.whop_payment_id || null, local?.whop_membership_id || null);
   if (!remote && !local) return { error: "You don't have a membership." as const };
 
+  const oneTime = ["topup", "intro"].includes(planById(local?.plan || "")?.kind || "");
+  if (!remote && local && oneTime) {
+    // One-time packs do not renew, so there is nothing to stop in Whop.
+    await setMembershipStatus(userId, "canceled", local.plan || "starter");
+    return { membership: toView(null, { plan: local.plan || "starter", status: "canceled" }) };
+  }
+
   if (!remote) {
-    await setMembershipStatus(userId, "canceled", local?.plan || "starter");
-    return { membership: toView(null, { plan: local?.plan || "starter", status: "canceled" }) };
+    // Never mark it canceled here without canceling it in Whop: Whop would keep
+    // charging the card while the app showed the plan as canceled.
+    console.error("cancel: no Whop membership found", { userId, membershipId: local?.whop_membership_id || null });
+    return { error: "We couldn't reach your subscription to cancel it. Please contact support and we'll cancel it for you." as const };
   }
 
   if (remote.status === "canceled" || remote.status === "expired") {
