@@ -32,13 +32,24 @@ export async function updateSession(request: NextRequest) {
 
   const { data } = await supabase.auth.getClaims();
   const path = request.nextUrl.pathname;
-  const isPublic = path === "/" || path === "/landing" || path === "/login" || path === "/privacy" || path === "/terms" || path.startsWith("/auth/") || path.startsWith("/checkout/");
+  const isPublic =
+    path === "/" ||
+    path === "/landing" ||
+    path === "/login" ||
+    path === "/privacy" ||
+    path === "/terms" ||
+    path.startsWith("/auth/") ||
+    path.startsWith("/checkout/") ||
+    path.startsWith("/.well-known/");
   const isApi = path.startsWith("/api/");
 
   if (!data?.claims && !isPublic && !isApi) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/login";
     redirectUrl.search = "";
+    // Connecting Clickframes to an AI app sends people here first; bring them
+    // back to the consent screen once they have signed in.
+    if (path.startsWith("/oauth/")) redirectUrl.searchParams.set("next", `${path}${request.nextUrl.search}`);
     return copyCookies(supabaseResponse, NextResponse.redirect(redirectUrl));
   }
 
