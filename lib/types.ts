@@ -95,6 +95,8 @@ export type Character = {
   isExtra: boolean;
   lookConfirmed: boolean;
   lookRevisionUsed?: boolean;
+  // Realistic song videos: no photo was uploaded, so this person is written in words.
+  wordsOnly?: boolean;
   sourceRefId?: string;
   portraitFileName?: string;
   portraitPublicPath?: string;

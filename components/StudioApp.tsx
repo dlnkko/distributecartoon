@@ -23,7 +23,7 @@ import { MembershipPanel } from "@/components/library/MembershipPanel";
 import { KieKeyCard, KieKeyGate, SidebarApiKeys } from "@/components/KieKeyGate";
 import { WhopPay } from "@/components/WhopPay";
 import { IMAGE_TOO_SMALL, MIN_IMAGE_PIXELS } from "@/lib/images";
-import { realisticProseCast } from "@/lib/realistic-prose";
+import { realisticProseCast, realisticSongCast } from "@/lib/realistic-prose";
 import { CONTACT_EMAIL } from "@/lib/site";
 import { castChipLabel } from "@/lib/cast-label";
 import { VideoEditor } from "@/components/VideoEditor";
@@ -435,11 +435,13 @@ function lookFallbackSrc(character: Pick<Character, "portraitPublicPath" | "port
 
 function missingCastLooks(project: Project) {
   if (realisticProseCast(project)) return [];
+  const words = realisticSongCast(project);
   return project.characters.filter(
     (character) =>
       !character.isExtra &&
       !isUnseenVoice(character) &&
-      !lookSrc(character),
+      !lookSrc(character) &&
+      !(words && character.wordsOnly),
   );
 }
 
@@ -2284,6 +2286,7 @@ export function StudioApp() {
               creditCost={generationCreditCost(project)}
               credits={credits}
               wordsOnly={realisticProseCast(project)}
+              wordsFor={realisticSongCast(project) ? (character) => Boolean(character.wordsOnly) : undefined}
               onBack={() => void patchProject({ workflowStep: "setup" })}
               onRevise={(characterId, notes) => void reviseCastLook(characterId, notes)}
               onCreateLooks={() => startCastLooks(true)}
@@ -3267,7 +3270,8 @@ function CastStep({
   busy,
   creditCost,
   credits,
-  wordsOnly,
+  wordsOnly: allWords,
+  wordsFor,
   onBack,
   onRevise,
   onCreateLooks,
@@ -3278,6 +3282,8 @@ function CastStep({
   creditCost: number;
   credits: number;
   wordsOnly: boolean;
+  // Per character: true when that person is written in words instead of a portrait.
+  wordsFor?: (character: Character) => boolean;
   onBack: () => void;
   onRevise: (characterId: string, notes: string) => void;
   onCreateLooks: () => void;
@@ -3285,7 +3291,9 @@ function CastStep({
 }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const ready = wordsOnly || characters.length === 0 || characters.every((character) => Boolean(lookSrc(character)));
+  const inWords = (character: Character) => allWords || Boolean(wordsFor?.(character));
+  const wordsOnly = allWords || (characters.length > 0 && characters.every(inWords));
+  const ready = characters.length === 0 || characters.every((character) => inWords(character) || Boolean(lookSrc(character)));
   const planCredits = usePlanCredits();
   const affordable = planCredits === undefined || planCredits >= creditCost;
 
@@ -3296,6 +3304,8 @@ function CastStep({
         <p className="mt-1 text-sm text-[var(--muted)]">
           {wordsOnly
             ? "Edit the description in the box. The video uses these words."
+            : characters.some(inWords)
+              ? "Characters with a photo use that look. The rest use the description in their box."
             : characters.length
               ? "Main characters only. One pose each. Change a look once if needed."
               : "No on-screen characters in this script. Continue when you are ready to generate."}
@@ -3314,10 +3324,11 @@ function CastStep({
           const fallback = lookFallbackSrc(character);
           const draft = notes[character.id] || "";
           const description = drafts[character.id] ?? character.description ?? "";
+          const words = inWords(character);
           return (
             <article key={character.id} className="rounded-2xl border border-[var(--line)] bg-white p-3">
               <div className="relative aspect-square overflow-hidden rounded-xl bg-stone-100">
-                {wordsOnly ? (
+                {words ? (
                   <label className="absolute inset-0 flex flex-col p-3">
                     <span className="text-[11px] font-medium text-[var(--muted)]">Description</span>
                     <textarea
@@ -3352,7 +3363,7 @@ function CastStep({
                 )}
               </div>
               <p className="mt-2 text-sm font-medium">{character.name}</p>
-              {wordsOnly ? null : character.lookRevisionUsed ? (
+              {words ? null : character.lookRevisionUsed ? (
                 <p className="mt-2 text-[11px] text-[var(--muted)]">This look can only be changed once.</p>
               ) : (
                 <div className="mt-2 space-y-1.5">
@@ -3386,8 +3397,9 @@ function CastStep({
             disabled={busy || !ready || !affordable}
             onClick={() =>
               onContinue(
-                wordsOnly
+                characters.some(inWords)
                   ? characters
+                      .filter(inWords)
                       .map((character) => ({
                         id: character.id,
                         description: (drafts[character.id] ?? character.description ?? "").replace(/\s+/g, " ").trim(),

@@ -7,7 +7,7 @@ import { actionWithoutSpeech, isUnseenVoice, partNeedsPackshot, productKeptOut, 
 import { dialogueLanguageInfo, type Batch, type Character, type DialogueLine, type Project, type ReferenceAsset, type Scene, type VisualStyle } from "./types";
 import { coverageShots, sameCameraPerspective } from "./shots";
 import { actionGesture, carriedProductSentence, clothesCarryIndexes, clothesShouldChange, continuityLine, poseCarryIndex, previousSeenCard, productCarryIndexes } from "./seen-continuity";
-import { realisticProseCast } from "./realistic-prose";
+import { castInWords, realisticProseCast } from "./realistic-prose";
 import { dropSpeechFragments } from "./speech-echo";
 import { lyricForWindow } from "./song";
 import { linesThatFit, sceneSpeechFloor, spokenUnitCount } from "./timing";
@@ -2508,7 +2508,7 @@ function songAudioDirection(lipsync: boolean, continues: boolean) {
 
 function simpleScenePrompt(options: CompactPromptOptions) {
   const { project, sceneIndexes } = options;
-  const prose = realisticProseCast(project);
+  const prose = castInWords(project);
   const images = options.images || [];
   const { people, refs, swaps, narratorTag } = buildTags(project, images, options.videos || []);
   const speakerLines = refs.filter((line) => /Match this face and this voice/i.test(line));

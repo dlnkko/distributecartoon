@@ -8,6 +8,17 @@ export function realisticProseCast(project: Pick<Project, "style" | "song">) {
   return REALISTIC_PROSE_CAST && project.style === "realistic" && !project.song;
 }
 
+// Realistic song videos follow the same rule for people: a character gets a
+// portrait only from a photo the user uploaded; everyone else is written in words.
+export function realisticSongCast(project: Pick<Project, "style" | "song">) {
+  return REALISTIC_PROSE_CAST && project.style === "realistic" && Boolean(project.song);
+}
+
+// Whether a character without an image is described in words in the prompt.
+export function castInWords(project: Pick<Project, "style" | "song">) {
+  return realisticProseCast(project) || realisticSongCast(project);
+}
+
 // Pixar and claymation keep the portrait, then match later parts from a cut of the previous video.
 export function storyClipCast(project: Pick<Project, "style" | "song">) {
   return !project.song && (realisticProseCast(project) || project.style === "pixar" || project.style === "claymation");

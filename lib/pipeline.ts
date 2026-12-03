@@ -11,7 +11,7 @@ import { batchAwaitingVideo, durableVideoSrc, projectDeliveredSrc, realKieVideoT
 import { describeProductImage, readAttachedProduct } from "./product-use-video";
 import { watchRenderedPart, watchSpeakingCuts } from "./continuity-watch";
 import { chooseVoiceSpans, clothesShouldChange, parseSeenCard, partKeepsCarriedProduct, previousSeenCard, referenceRanges, seenCardMatters } from "./seen-continuity";
-import { REALISTIC_REFERENCE_FALLBACK_SECONDS, realisticProseCast, storyClipCast } from "./realistic-prose";
+import { REALISTIC_REFERENCE_FALLBACK_SECONDS, realisticProseCast, realisticSongCast, storyClipCast } from "./realistic-prose";
 import { ownerProductContext, productUnderstandingBrief } from "./product-facts";
 import { scrapeProductPage } from "./product-page";
 import { ensureProductScenes, ensureScenePlaces } from "./story-brief";
@@ -1328,7 +1328,21 @@ export async function ensureCharacterLooks(project: Project, onStatus: StatusFn,
   if (realisticProseCast(project)) return project.characters;
   const leads = leadCharacters(project);
   const sources = assignCharacterSourcePhotos(project);
-  const pending = leads.filter((character) => characterNeedsLook(character, sources.get(character.id)));
+  const words = realisticSongCast(project);
+  for (const character of leads) {
+    const wordsOnly = words && !sources.get(character.id);
+    if (wordsOnly) {
+      // No uploaded photo: drop any generated portrait so the prompt describes them instead.
+      delete character.portraitFileName;
+      delete character.portraitPublicPath;
+      delete character.portraitRemoteUrl;
+      delete character.sourceRefId;
+      character.wordsOnly = true;
+    } else {
+      delete character.wordsOnly;
+    }
+  }
+  const pending = leads.filter((character) => !character.wordsOnly && characterNeedsLook(character, sources.get(character.id)));
   if (!pending.length) return project.characters;
 
   onStatus(

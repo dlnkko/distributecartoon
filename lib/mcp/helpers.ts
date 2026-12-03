@@ -103,6 +103,7 @@ export function projectDetail(project: Project) {
         name: character.name,
         description: character.description,
         lookConfirmed: character.lookConfirmed,
+        describedInWords: Boolean(character.wordsOnly),
         portraitUrl: absolute(character.portraitPublicPath || character.portraitRemoteUrl || "") || null,
       })),
     references: project.references
