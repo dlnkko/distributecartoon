@@ -18,6 +18,7 @@ export async function POST(request: Request) {
   const kind = (String(form.get("kind") || "other") as ReferenceKind) || "other";
   const slotId = String(form.get("slotId") || "");
   const notes = String(form.get("notes") || "");
+  const label = String(form.get("label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const file = form.get("file");
   if (!projectId || !(file instanceof File)) {
     return NextResponse.json({ error: "Missing project or image." }, { status: 400 });
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
     delete asset.stylizedRemoteUrl;
     asset.status = "ready";
     if (notes) asset.notes = notes;
+    if (label) asset.label = label;
     if (kind === "product") {
       try {
         asset.imageNote = await describeProductImage(buffer, mime);

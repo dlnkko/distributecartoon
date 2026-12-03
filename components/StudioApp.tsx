@@ -531,6 +531,7 @@ export function StudioApp() {
   const abortOwnerRef = useRef<string | null>(null);
   const projectsRef = useRef<Project[]>([]);
   const refInputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const pickedLabels = useRef<Record<string, string>>({});
   const useVideoInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const projectRef = useRef<Project | null>(null);
   const settingsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1160,6 +1161,10 @@ export function StudioApp() {
       form.set("kind", slot.kind);
       form.set("slotId", slot.id);
       form.set("notes", slot.notes);
+      // A photo picked for a named character keeps that name on its slot, so it
+      // stays with that character when filled slots move to the front.
+      const label = pickedLabels.current[slot.id];
+      if (label) form.set("label", label);
       form.set("file", image);
       const res = await fetch("/api/refs", { method: "POST", body: form });
       const json = (await res.json().catch(() => ({}))) as { project?: Project; error?: string };
@@ -1189,9 +1194,11 @@ export function StudioApp() {
     setBusy(false);
   }
 
-  function pickRef(slot: ReferenceAsset) {
+  function pickRef(slot: ReferenceAsset, label?: string) {
     const input = refInputs.current[slot.id];
     if (!input) return;
+    if (label) pickedLabels.current[slot.id] = label;
+    else delete pickedLabels.current[slot.id];
     input.value = "";
     input.click();
   }
@@ -2262,7 +2269,7 @@ export function StudioApp() {
               busy={working}
               uploadingSlotId={uploadingSlotId}
               onBack={() => void patchProject({ workflowStep: "setup" })}
-              onPick={(slot) => pickRef(slot)}
+              onPick={(slot, name) => pickRef(slot, name)}
               onClear={(slot) => void onClearRef(slot)}
               onLabel={(slot, label) => onLabelRef(slot, label)}
               onLook={(slot, look) => onLookRef(slot, look)}
@@ -3173,7 +3180,7 @@ function SongLookStep({
   busy: boolean;
   uploadingSlotId: string;
   onBack: () => void;
-  onPick: (slot: ReferenceAsset) => void;
+  onPick: (slot: ReferenceAsset, name: string) => void;
   onClear: (slot: ReferenceAsset) => void;
   onLabel: (slot: ReferenceAsset, label: string) => Promise<void> | void;
   onLook: (slot: ReferenceAsset, look: string) => Promise<void> | void;
@@ -3222,7 +3229,7 @@ function SongLookStep({
                 hint={preview ? "Replace photo" : "Optional · at least 300×300"}
                 disabled={busy && uploadingSlotId !== slot.id}
                 uploading={uploadingSlotId === slot.id}
-                onClick={() => onPick(slot)}
+                onClick={() => onPick(slot, character.name)}
                 onRemove={preview ? () => onClear(slot) : undefined}
               />
             </article>
