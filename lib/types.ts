@@ -298,6 +298,16 @@ export type SongLine = {
   part: number;
 };
 
+// One beat of the user's brief, matched to the song's clock.
+export type SongBeat = {
+  start: number;
+  end: number;
+  section: string;
+  picture: string;
+  lyric: string;
+  product: boolean;
+};
+
 export type Song = {
   fileName: string;
   durationSeconds: number;
@@ -307,6 +317,9 @@ export type Song = {
   timedLyrics?: string;
   lyricSource?: "gemini";
   productBrief?: string;
+  brief?: string;
+  briefName?: string;
+  beats?: SongBeat[];
   performance?: SongPerformance;
   fullPublicPath?: string;
   clips: SongClip[];

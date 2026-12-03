@@ -96,6 +96,9 @@ export async function POST(request: Request) {
     start += length;
   }
   const productBrief = project.song?.productBrief || "";
+  // The brief carries over to a new song; it is matched again on Continue.
+  const brief = project.song?.brief;
+  const briefName = project.song?.briefName;
   resetStoryboard(project);
   project.song = {
     fileName: file.name,
@@ -103,6 +106,7 @@ export async function POST(request: Request) {
     lyrics,
     words,
     productBrief,
+    ...(brief ? { brief, briefName } : {}),
     performance: "voiceover",
     fullPublicPath: fullSaved.publicPath,
     clips,

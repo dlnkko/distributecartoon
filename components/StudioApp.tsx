@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { DialogueLanguagePicker } from "@/components/DialogueLanguagePicker";
-import { isDialogueLanguage, type AgentMode, type AspectRatio, type Character, type DialogueLanguage, type Project, type ReferenceAsset, type ScriptCastMember, type SongPerformance, type VisualStyle, type WorkflowStep } from "@/lib/types";
+import { isDialogueLanguage, type AgentMode, type AspectRatio, type Character, type DialogueLanguage, type Project, type ReferenceAsset, type ScriptCastMember, type SongBeat, type SongPerformance, type VisualStyle, type WorkflowStep } from "@/lib/types";
 import { isUnseenVoice } from "@/lib/refs";
 import { activeTask } from "@/lib/tasks";
 import { DurationField } from "@/components/DurationField";
@@ -1312,13 +1312,56 @@ export function StudioApp() {
     setBusy(false);
   }
 
-  async function continueFromSong(brief: string, performance: SongPerformance) {
+  async function sendSongBrief(body: FormData | { text: string }) {
+    if (!project) return null;
+    const init: RequestInit =
+      body instanceof FormData
+        ? { method: "POST", body }
+        : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: project.id, ...body }) };
+    try {
+      const res = await fetch("/api/song/brief", init);
+      const json = (await res.json().catch(() => ({}))) as { project?: Project; error?: string };
+      if (json.project) {
+        remember(json.project);
+        return json.project;
+      }
+      setStatus(json.error || "Couldn't match the brief to the song.");
+    } catch {
+      setStatus("Couldn't match the brief to the song.");
+    }
+    return null;
+  }
+
+  async function onUploadSongBrief(file: File) {
+    if (!project || busy) return;
+    setBusy(true);
+    setStatus("Matching the brief to the song…");
+    const form = new FormData();
+    form.set("projectId", project.id);
+    form.set("file", file);
+    const next = await sendSongBrief(form);
+    if (next) setStatus("");
+    setBusy(false);
+  }
+
+  async function continueFromSong(brief: string, performance: SongPerformance, songBrief: string) {
     if (!project || busy) return;
     if (!project.song) {
       setStatus("Upload a song first.");
       return;
     }
     setBusy(true);
+    const nextBrief = songBrief.trim();
+    const saved = project.song.brief?.trim() || "";
+    if (nextBrief !== saved || (nextBrief && !project.song.beats?.length)) {
+      setStatus(nextBrief ? "Matching the brief to the song…" : "");
+      const next = await sendSongBrief({ text: nextBrief });
+      if (!next) {
+        setBusy(false);
+        return;
+      }
+      setStatus("");
+    }
     await patchProject({ songBrief: brief.trim(), songPerformance: performance, workflowStep: "setup" });
     setBusy(false);
   }
@@ -2171,6 +2214,10 @@ export function StudioApp() {
               songAttached={Boolean(project.song)}
               durationSeconds={project.song?.durationSeconds}
               brief={project.song?.productBrief || ""}
+              songBrief={project.song?.brief || ""}
+              songBriefName={project.song?.briefName || ""}
+              beats={project.song?.beats || []}
+              onUploadBrief={(file) => void onUploadSongBrief(file)}
               projectId={project.id}
               selectedProductIds={products.map((slot) => slot.savedProductId || "").filter(Boolean)}
               busy={working}
@@ -2180,7 +2227,7 @@ export function StudioApp() {
               onProductsChanged={(next) => remember(next)}
               onOpenProducts={() => leaveStudio("products")}
               onUseScript={() => void (project.song ? clearScriptFile() : patchProject({ workflowStep: "script" }))}
-              onContinue={(brief) => void continueFromSong(brief, "voiceover")}
+              onContinue={(brief, songBrief) => void continueFromSong(brief, "voiceover", songBrief)}
             />
           ) : null}
 
@@ -2738,6 +2785,10 @@ function SongStep({
   songAttached,
   durationSeconds,
   brief,
+  songBrief,
+  songBriefName,
+  beats,
+  onUploadBrief,
   projectId,
   selectedProductIds,
   busy,
@@ -2753,6 +2804,10 @@ function SongStep({
   songAttached: boolean;
   durationSeconds?: number;
   brief: string;
+  songBrief: string;
+  songBriefName: string;
+  beats: SongBeat[];
+  onUploadBrief: (file: File) => void;
   projectId: string;
   selectedProductIds: string[];
   busy: boolean;
@@ -2762,10 +2817,19 @@ function SongStep({
   onProductsChanged: (project: Project) => void;
   onOpenProducts: () => void;
   onUseScript: () => void;
-  onContinue: (brief: string) => void;
+  onContinue: (brief: string, songBrief: string) => void;
 }) {
   const [text, setText] = useState(brief);
+  const [briefText, setBriefText] = useState(songBrief);
+  const [shownBrief, setShownBrief] = useState(songBrief);
+  const briefFileRef = useRef<HTMLInputElement>(null);
   const ready = songAttached;
+  // A brief read from an uploaded file replaces what is in the box.
+  if (songBrief !== shownBrief) {
+    setShownBrief(songBrief);
+    setBriefText(songBrief);
+  }
+  const matched = beats.length > 0 && briefText.trim() === songBrief.trim();
 
   return (
     <div className="rise-in flex flex-1 flex-col">
@@ -2825,6 +2889,53 @@ function SongStep({
         className="mt-1.5 min-h-[140px] w-full resize-none rounded-[20px] border border-[var(--cf-line)] bg-[var(--cf-surface)] px-4 py-3 text-sm leading-6 outline-none placeholder:text-[var(--cf-muted)]"
       />
 
+      <div className="mt-4 flex items-end justify-between gap-3">
+        <label className="text-xs font-medium text-[var(--muted)]">Brief (optional)</label>
+        <button
+          type="button"
+          disabled={busy || !songAttached}
+          onClick={() => briefFileRef.current?.click()}
+          className="btn-secondary rounded-full px-3 py-1.5 text-xs disabled:opacity-40"
+        >
+          {songBriefName && songBrief ? `Replace ${songBriefName}` : "Upload brief"}
+        </button>
+      </div>
+      <input
+        ref={briefFileRef}
+        type="file"
+        accept=".txt,.md,.pdf,.doc,.docx,text/plain,application/pdf"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onUploadBrief(file);
+          event.target.value = "";
+        }}
+      />
+      <textarea
+        value={briefText}
+        disabled={busy}
+        onChange={(event) => setBriefText(event.target.value)}
+        placeholder={"Paste the video brief. Times like 0:00–0:05 are kept; without times, each beat lands where its lyric is sung."}
+        className="mt-1.5 min-h-[140px] w-full resize-y rounded-[20px] border border-[var(--cf-line)] bg-[var(--cf-surface)] px-4 py-3 text-sm leading-6 outline-none placeholder:text-[var(--cf-muted)]"
+      />
+      {matched ? (
+        <div className="mt-2 rounded-[16px] border border-[var(--cf-line)] bg-[var(--cf-surface)] px-4 py-3">
+          <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Brief on the song</p>
+          <ol className="mt-2 space-y-1.5">
+            {beats.map((beat, index) => (
+              <li key={index} className="text-xs leading-5">
+                <span className="font-medium tabular-nums">{formatBeatClock(beat.start)}–{formatBeatClock(beat.end)}</span>{" "}
+                <span className="font-medium">{beat.section || "Beat"}{beat.product ? " · product" : ""}</span>
+                <span className="text-[var(--muted)]"> {beat.picture}</span>
+                {beat.lyric ? <span className="block italic text-[var(--muted)]">“{beat.lyric}”</span> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : briefText.trim() && songAttached ? (
+        <p className="mt-2 text-xs text-[var(--muted)]">Continue matches the brief to the lyrics and their times.</p>
+      ) : null}
+
       <div className="mt-auto flex items-center justify-between pt-6">
         <button type="button" disabled={busy} onClick={onUseScript} className="text-sm font-medium text-[var(--muted)] hover:text-[var(--ink)]">
           Use a script instead
@@ -2832,7 +2943,7 @@ function SongStep({
         <button
           type="button"
           disabled={busy || !ready}
-          onClick={() => onContinue(text)}
+          onClick={() => onContinue(text, briefText)}
           className="btn-primary rounded-xl bg-[linear-gradient(135deg,#3d5afe,#5b6cff)] px-5 py-2.5 text-sm font-medium text-white shadow-[0_10px_28px_rgba(61,90,254,0.28)] disabled:opacity-40"
         >
           Continue
@@ -2840,6 +2951,11 @@ function SongStep({
       </div>
     </div>
   );
+}
+
+function formatBeatClock(seconds: number) {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 function recommendedClock(seconds: number) {

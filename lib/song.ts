@@ -8,7 +8,7 @@ import { getSecrets } from "./config";
 
 import { createId } from "./ids";
 import { readPublicFile } from "./assets";
-import type { Project, Scene, Song, SongLine, SongPerformance, SongWord } from "./types";
+import type { Project, Scene, Song, SongBeat, SongLine, SongPerformance, SongWord } from "./types";
 
 export const SONG_MIN_SECONDS = 4;
 
@@ -96,6 +96,36 @@ function fitCuts(rows: Array<{ seconds: number; text: string }>, target: number)
   return next;
 }
 
+function beatOfScene(scene: Scene) {
+  const match = /^\s*(?:beat|row)\s*(\d+)/i.exec(scene.title || "");
+  return match ? Number(match[1]) - 1 : -1;
+}
+
+// With a brief timeline, each cut takes the scenes the plan wrote for the beat
+// playing at that moment of the song, so the picture lands on the brief's clock.
+export function briefScenePicker(beats: SongBeat[], source: Scene[]) {
+  const tags = source.map(beatOfScene);
+  if (!beats.length || !source.length || tags.every((tag) => tag < 0)) return null;
+  const byBeat = beats.map((_, beat) => source.filter((_, index) => tags[index] === beat));
+  const used = beats.map(() => 0);
+  return (start: number, seconds: number) => {
+    const middle = start + seconds / 2;
+    let beat = beats.findIndex((item) => middle >= item.start && middle < item.end);
+    if (beat < 0) beat = middle < beats[0].start ? 0 : beats.length - 1;
+    const turn = used[beat];
+    used[beat] += 1;
+    const pool = byBeat[beat];
+    if (pool.length) return { from: pool[Math.min(turn, pool.length - 1)], repeated: turn >= pool.length };
+    // The plan skipped this beat: stage the brief's picture on the nearest scene.
+    const near = byBeat.slice(0, beat).reverse().find((list) => list.length)?.[0] || byBeat.find((list) => list.length)?.[0] || source[0];
+    const row = beats[beat];
+    return {
+      from: { ...near, title: `Beat ${beat + 1} · ${row.section || "Beat"}`, summary: row.picture },
+      repeated: turn > 0,
+    };
+  };
+}
+
 export function expandSongScenes(project: Project) {
   if (!project.song || !project.scenes.length) return;
   const heard = heardCuts(project.song);
@@ -103,13 +133,20 @@ export function expandSongScenes(project: Project) {
   const source = project.scenes;
   const lipsync = songLipsync(project.song);
   const lead = project.characters.find((character) => !character.isExtra)?.name || "";
+  const pick = project.song.beats?.length ? briefScenePicker(project.song.beats, source) : null;
   let cursor = 0;
   const next: Scene[] = [];
   for (let index = 0; index < cuts.length; index += 1) {
     const seconds = cuts[index].seconds;
-    const from = source[Math.min(source.length - 1, Math.floor((index * source.length) / cuts.length))];
-    const previousIndex = index > 0 ? Math.min(source.length - 1, Math.floor(((index - 1) * source.length) / cuts.length)) : -1;
-    const repeated = previousIndex === Math.min(source.length - 1, Math.floor((index * source.length) / cuts.length));
+    let from: Scene;
+    let repeated: boolean;
+    if (pick) {
+      ({ from, repeated } = pick(cursor, seconds));
+    } else {
+      from = source[Math.min(source.length - 1, Math.floor((index * source.length) / cuts.length))];
+      const previousIndex = index > 0 ? Math.min(source.length - 1, Math.floor(((index - 1) * source.length) / cuts.length)) : -1;
+      repeated = previousIndex === Math.min(source.length - 1, Math.floor((index * source.length) / cuts.length));
+    }
     const names = (from.characterNames || []).map((name) => name.trim()).filter(Boolean);
     const speaker = names[0] || lead;
     const line = lipsync ? cuts[index].text || lyricForWindow(project.song, cursor, cursor + seconds) : "";
@@ -227,13 +264,34 @@ export async function sliceAudioMp3(buffer: Buffer, ext: string, start: number, 
   }
 }
 
-export function songScriptText(song: { lyrics: string; productBrief?: string; timedLyrics?: string }, selling = true) {
+function beatClock(seconds: number) {
+  const whole = Math.max(0, seconds);
+  const minutes = Math.floor(whole / 60);
+  const rest = +(whole - minutes * 60).toFixed(1);
+  return `${minutes}:${String(rest).padStart(rest % 1 ? 4 : 2, "0")}`;
+}
+
+// The user's brief on the song clock, one row per beat.
+export function songBeatSheet(beats: SongBeat[]) {
+  return beats
+    .map((beat, index) => {
+      const sung = beat.lyric ? ` Sung: "${beat.lyric}"` : " No words sung.";
+      const product = beat.product ? " PRODUCT ON SCREEN." : "";
+      return `Row ${index + 1} [${beatClock(beat.start)}–${beatClock(beat.end)}] ${beat.section || "Beat"}:${product} ${beat.picture}${sung}`;
+    })
+    .join("\n");
+}
+
+export function songScriptText(song: { lyrics: string; productBrief?: string; timedLyrics?: string; beats?: SongBeat[] }, selling = true) {
   const lyrics = song.lyrics.trim();
   const heard = song.timedLyrics?.trim();
   const brief = song.productBrief?.trim();
   const lead = !brief ? "" : selling ? `This song is about this product and brand: ${brief}` : `Notes:\n${brief}`;
+  const timeline = song.beats?.length
+    ? `BRIEF TIMELINE. The user's brief, matched to the song's clock. Each row is one beat of the film.\n${songBeatSheet(song.beats)}`
+    : "";
   const body = heard ? `${heard}\n\nLyrics, in the order they are sung:\n${lyrics}` : lyrics;
-  return [lead, body].filter(Boolean).join("\n\n");
+  return [lead, timeline, body].filter(Boolean).join("\n\n");
 }
 
 const GEMINI_MODEL = "gemini-3.8-flash";
