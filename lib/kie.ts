@@ -17,6 +17,20 @@ const REVANA_TASK_PREFIX = "revana:";
 const SEEDANCE_FAST_MODEL = "bytedance/seedance-2.0-fast";
 const KIE_SEEDANCE_MODEL = "bytedance/seedance-2-5";
 const KIE_SEEDANCE_FAST_MODEL = "bytedance/seedance-2-fast";
+const KIE_SEEDANCE_FLASH_MODEL = "bytedance/seedance-2-5-flash";
+// Seedance 2.5 Flash takes up to 10 images, 5 videos and 5 audio clips.
+const FLASH_LIMITS = { images: 10, videos: 5, audios: 5 };
+
+// A take that needs more references than Flash allows runs on Seedance 2.5, so no @tag in the prompt goes missing.
+function runsOnFlash(options: SeedanceRequest) {
+  if (!options.flash) return false;
+  const count = (list?: string[]) => (list || []).filter(Boolean).length;
+  return (
+    count(options.referenceImageUrls) <= FLASH_LIMITS.images &&
+    count(options.referenceVideoUrls) <= FLASH_LIMITS.videos &&
+    count(options.referenceAudioUrls) <= FLASH_LIMITS.audios
+  );
+}
 
 type OpenRouterJob = {
   id?: string;
@@ -316,6 +330,8 @@ type SeedanceRequest = {
   generateAudio?: boolean;
   resolution?: "480p" | "720p" | "1080p";
   model?: "bytedance/seedance-2.5" | "bytedance/seedance-2.0-fast";
+  // Run on Seedance 2.5 Flash when the take's references fit.
+  flash?: boolean;
   provider?: "openrouter" | "kie";
   seed?: number;
   abortSignal?: AbortSignal;
@@ -369,7 +385,7 @@ async function submitRevanaSeedance(options: SeedanceRequest) {
   if (audios.length) input.audio_urls = audios;
   const listed = duration * (videos.length ? 0.06 : 0.09);
   const maxCost = Math.max(0.5, Number(((listed + videos.length * 30 * 0.06) * 1.5).toFixed(2)));
-  const body = JSON.stringify({ model: "seedance-2.5", input, max_cost_usd: maxCost });
+  const body = JSON.stringify({ model: runsOnFlash(options) ? "seedance-2.5-flash" : "seedance-2.5", input, max_cost_usd: maxCost });
   const idempotency = randomUUID();
   let response: Response | null = null;
   for (let attempt = 1; attempt <= 5; attempt += 1) {
@@ -411,6 +427,7 @@ async function submitKieSeedance(options: SeedanceRequest) {
   if (existing && existing !== "pending") return isKieTask(existing) ? existing : `${KIE_TASK_PREFIX}${existing}`;
   throwIfAborted(options.abortSignal);
   const fast = options.model === SEEDANCE_FAST_MODEL;
+  const flash = !fast && runsOnFlash(options);
   const durationCap = fast ? 15 : 30;
   const duration = options.duration === -1 ? -1 : Math.min(durationCap, Math.max(4, Math.round(options.duration || 8)));
   const aspectRatio =
@@ -442,7 +459,7 @@ async function submitKieSeedance(options: SeedanceRequest) {
     headers: kieHeaders(),
     signal,
     body: JSON.stringify({
-      model: fast ? KIE_SEEDANCE_FAST_MODEL : KIE_SEEDANCE_MODEL,
+      model: fast ? KIE_SEEDANCE_FAST_MODEL : flash ? KIE_SEEDANCE_FLASH_MODEL : KIE_SEEDANCE_MODEL,
       input,
     }),
   });

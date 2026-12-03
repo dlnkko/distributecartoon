@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { DialogueLanguagePicker } from "@/components/DialogueLanguagePicker";
-import { isDialogueLanguage, type AgentMode, type AspectRatio, type Character, type DialogueLanguage, type Project, type ReferenceAsset, type ScriptCastMember, type SongBeat, type SongPerformance, type VisualStyle, type WorkflowStep } from "@/lib/types";
+import { isDialogueLanguage, type AgentMode, type AspectRatio, type Character, type DialogueLanguage, type Project, type ReferenceAsset, type ScriptCastMember, type SongBeat, type SongPerformance, type VideoModel, type VisualStyle, type WorkflowStep } from "@/lib/types";
 import { isUnseenVoice } from "@/lib/refs";
 import { activeTask } from "@/lib/tasks";
 import { DurationField } from "@/components/DurationField";
@@ -808,6 +808,7 @@ export function StudioApp() {
         style: current.style,
         dialogueLanguage: current.dialogueLanguage || "english",
         aspectRatio: current.aspectRatio,
+        videoModel: current.videoModel || "seedance-2.5",
         targetDurationSeconds: current.targetDurationSeconds,
       }),
     });
@@ -1611,7 +1612,7 @@ export function StudioApp() {
     await run("produce");
   }
 
-  function applySettings(patch: { style?: VisualStyle; aspectRatio?: AspectRatio; targetDurationSeconds?: number; dialogueLanguage?: DialogueLanguage }) {
+  function applySettings(patch: { style?: VisualStyle; aspectRatio?: AspectRatio; targetDurationSeconds?: number; dialogueLanguage?: DialogueLanguage; videoModel?: VideoModel }) {
     const current = projectRef.current;
     if (!current) return;
     const next = { ...current, ...patch };
@@ -1636,6 +1637,11 @@ export function StudioApp() {
   function changeAspect(aspectRatio: AspectRatio) {
     if (projectRef.current?.aspectRatio === aspectRatio) return;
     applySettings({ aspectRatio });
+  }
+
+  function changeVideoModel(videoModel: VideoModel) {
+    if ((projectRef.current?.videoModel || "seedance-2.5") === videoModel) return;
+    applySettings({ videoModel });
   }
 
   function changeDuration(seconds: number) {
@@ -2252,6 +2258,7 @@ export function StudioApp() {
               onStyle={changeStyle}
               onLanguage={changeLanguage}
               onAspect={changeAspect}
+              onVideoModel={changeVideoModel}
               onDuration={(seconds) => void changeDuration(seconds)}
               onPickSlot={(slot) => pickRef(slot)}
               onClearSlot={(slot) => void onClearRef(slot)}
@@ -2984,6 +2991,7 @@ function SetupStep({
   onStyle,
   onLanguage,
   onAspect,
+  onVideoModel,
   onDuration,
   onPickSlot,
   onClearSlot,
@@ -3005,6 +3013,7 @@ function SetupStep({
   onStyle: (style: VisualStyle) => void;
   onLanguage: (language: DialogueLanguage) => void;
   onAspect: (aspect: AspectRatio) => void;
+  onVideoModel: (model: VideoModel) => void;
   onDuration: (seconds: number) => void;
   onPickSlot: (slot: ReferenceAsset) => void;
   onClearSlot: (slot: ReferenceAsset) => void;
@@ -3053,6 +3062,18 @@ function SetupStep({
           <div className="sm:col-span-2">
             <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Format</p>
             <AspectPicker value={project.aspectRatio || "16:9"} onChange={onAspect} />
+          </div>
+          <div className="sm:col-span-2">
+            <p className="mb-1 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted)]">Model</p>
+            <p className="mb-2 text-xs text-[var(--muted)]">Flash is faster and costs less. Seedance 2.5 gives the most detail.</p>
+            <Segmented
+              value={project.videoModel || "seedance-2.5"}
+              options={[
+                { id: "seedance-2.5", label: "Seedance 2.5" },
+                { id: "seedance-2.5-flash", label: "Seedance 2.5 Flash" },
+              ]}
+              onChange={(value) => onVideoModel(value as VideoModel)}
+            />
           </div>
         </div>
         {project.song ? null : (

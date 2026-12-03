@@ -452,22 +452,24 @@ function registerProjectTools(server: McpServer) {
     {
       title: "Update project",
       description:
-        "Change a project's settings: style, dialogue language, aspect ratio, target duration, or (for song videos) the product brief. Changing the song brief clears the planned scenes.",
+        "Change a project's settings: style, dialogue language, aspect ratio, video model (Seedance 2.5 or the faster, cheaper Seedance 2.5 Flash), target duration, or (for song videos) the product brief. Changing the song brief clears the planned scenes.",
       inputSchema: {
         project_id: z.string(),
         style: style.optional(),
         language: language.optional(),
         aspect_ratio: aspect.optional(),
+        video_model: z.enum(["seedance-2.5", "seedance-2.5-flash"]).optional(),
         duration_seconds: z.number().int().min(5).max(600).optional().describe("Not used for song videos: their length is the song's."),
         song_product_brief: z.string().optional(),
       },
     },
-    async ({ project_id, style: look, language: lang, aspect_ratio, duration_seconds, song_product_brief }) =>
+    async ({ project_id, style: look, language: lang, aspect_ratio, video_model, duration_seconds, song_product_brief }) =>
       guarded(async () => {
         const body: Record<string, unknown> = { projectId: project_id };
         if (look) body.style = look;
         if (lang) body.dialogueLanguage = lang;
         if (aspect_ratio) body.aspectRatio = aspect_ratio;
+        if (video_model) body.videoModel = video_model;
         if (duration_seconds) body.targetDurationSeconds = duration_seconds;
         if (song_product_brief !== undefined) body.songBrief = song_product_brief;
         const project = (await readJson(await updateProjectRoute(apiRequest("/api/projects", { method: "PATCH", body })))) as unknown as Project;

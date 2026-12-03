@@ -152,6 +152,7 @@ export async function startVideoEdit(
         generateAudio: true,
         resolution: "480p",
         provider: "kie",
+        flash: project.videoModel === "seedance-2.5-flash",
         onTaskCreated: async (taskId) => {
           job.taskId = taskId;
           job.status = "generating";

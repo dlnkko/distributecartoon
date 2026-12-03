@@ -21,7 +21,7 @@ function nudgeGenerations(projects: Project[]) {
   after(Promise.allSettled(live.map((project) => driveProduce(project.id, 40_000))));
 }
 import { createProject, deleteProject, resetStoryboard, saveProject, archiveReadyVideos } from "@/lib/store";
-import { isDialogueLanguage, isVisualStyle, type AspectRatio, type DialogueLanguage, type Project, type Scene, type VisualStyle, type WorkflowStep } from "@/lib/types";
+import { isDialogueLanguage, isVideoModel, isVisualStyle, type AspectRatio, type DialogueLanguage, type Project, type Scene, type VisualStyle, type WorkflowStep } from "@/lib/types";
 
 export async function GET(request: Request) {
   const user = await getAuthUser();
@@ -92,6 +92,7 @@ export async function PATCH(request: Request) {
     style?: VisualStyle;
     dialogueLanguage?: DialogueLanguage;
     aspectRatio?: AspectRatio;
+    videoModel?: string;
     targetDurationSeconds?: number | null;
     durationAuto?: boolean;
     workflowStep?: WorkflowStep;
@@ -118,6 +119,7 @@ export async function PATCH(request: Request) {
   if (isVisualStyle(body.style)) project.style = body.style;
   if (isDialogueLanguage(body.dialogueLanguage)) project.dialogueLanguage = body.dialogueLanguage;
   if (body.aspectRatio) project.aspectRatio = normalizeAspectRatio(body.aspectRatio);
+  if (isVideoModel(body.videoModel)) project.videoModel = body.videoModel;
   if (typeof body.targetDurationSeconds === "number" && !project.song && !body.clearSong) {
     project.targetDurationSeconds = clampTotalDuration(body.targetDurationSeconds);
     project.durationAuto = false;

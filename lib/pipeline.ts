@@ -2039,6 +2039,7 @@ async function submitStoryBatch(project: Project, batch: Batch, onStatus: Status
     generateAudio: project.song ? project.song.performance === "lipsync" : true,
     resolution: "480p",
     provider: "kie",
+    flash: project.videoModel === "seedance-2.5-flash",
     seed: projectSeed(project),
     onTaskCreated: async (id) => {
       batch.kieVideoTaskId = id;
@@ -2228,6 +2229,7 @@ async function runGenerateBatchVideo(
       generateAudio: project.song ? project.song.performance === "lipsync" : true,
       provider: "kie",
       resolution: "480p",
+      flash: project.videoModel === "seedance-2.5-flash",
       seed: projectSeed(project),
       existingTaskId: batch.kieVideoTaskId !== "pending" ? batch.kieVideoTaskId : undefined,
       onTaskCreated: async (taskId) => {

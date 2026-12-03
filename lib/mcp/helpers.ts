@@ -51,6 +51,7 @@ export function projectSummary(project: Project) {
     kind: project.song ? "song" : "script",
     style: project.style,
     aspectRatio: project.aspectRatio,
+    videoModel: project.videoModel || "seedance-2.5",
     videoUrl: absolute(projectDeliveredSrc(project)) || null,
     updatedAt: project.updatedAt,
   };

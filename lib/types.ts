@@ -32,6 +32,12 @@ export function dialogueLanguageInfo(value: unknown) {
 }
 
 export type AspectRatio = "16:9" | "9:16";
+// Seedance tier for the film's takes. Flash is quicker and cheaper; it tops out at 720p and fewer references.
+export type VideoModel = "seedance-2.5" | "seedance-2.5-flash";
+
+export function isVideoModel(value: unknown): value is VideoModel {
+  return value === "seedance-2.5" || value === "seedance-2.5-flash";
+}
 export type WorkflowStep = "script" | "structure" | "song" | "setup" | "review" | "cast" | "produce";
 export type AgentMode = "plan" | "produce";
 
@@ -333,6 +339,7 @@ export type Project = {
   style: VisualStyle;
   dialogueLanguage?: DialogueLanguage;
   aspectRatio: AspectRatio;
+  videoModel?: VideoModel;
   scriptName: string;
   scriptText: string;
   storyMode?: "manual" | "automatic";
