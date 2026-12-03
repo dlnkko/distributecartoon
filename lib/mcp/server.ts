@@ -4,13 +4,27 @@ import { z } from "zod";
 import { POST as createProjectRoute, PATCH as updateProjectRoute } from "@/app/api/projects/route";
 import { POST as runRoute } from "@/app/api/run/route";
 import { POST as scriptRoute } from "@/app/api/script/route";
-import { listWorkspaceProjects, loadWorkspaceProject } from "@/lib/access";
+import { listWorkspaceProjects } from "@/lib/access";
 import type { AuthUser } from "@/lib/auth";
 import { cancelMembership, loadMembership } from "@/lib/billing";
-import { CANONICAL_ORIGIN } from "@/lib/site";
-import { DIALOGUE_LANGUAGES, type Project, type StudioEvent } from "@/lib/types";
-import { projectDeliveredSrc, projectIsGenerating } from "@/lib/video-jobs";
+import { editSecondsView } from "@/lib/edit-seconds";
+import { DIALOGUE_LANGUAGES, type Project } from "@/lib/types";
+import { projectDeliveredSrc } from "@/lib/video-jobs";
 import { workflowMinutes } from "@/lib/workflow-minutes";
+import {
+  absolute,
+  failure,
+  followRun,
+  jsonRequest,
+  minutesView,
+  ownedProject,
+  projectDetail,
+  projectStatus,
+  projectSummary,
+  readJson,
+  text,
+} from "./helpers";
+import { registerStudioTools } from "./studio-tools";
 
 // The owner always gets the admin tools; MCP_ADMIN_EMAILS (comma-separated) adds more.
 const OWNER_EMAIL = "diegolinaresd10@gmail.com";
@@ -36,159 +50,25 @@ function serviceClient() {
   return createAdmin(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-function text(value: unknown) {
-  return { content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] };
-}
-
-function failure(message: string) {
-  return { content: [{ type: "text" as const, text: message }], isError: true };
-}
-
-function absolute(src: string) {
-  if (!src) return "";
-  return src.startsWith("/") ? `${CANONICAL_ORIGIN}${src}` : src;
-}
-
-function minutesView(minutes: Awaited<ReturnType<typeof workflowMinutes>>) {
-  if (!minutes) return null;
-  return {
-    plan: minutes.plan,
-    minutesTotal: +(minutes.totalSeconds / 60).toFixed(1),
-    minutesUsed: +(minutes.usedSeconds / 60).toFixed(1),
-    minutesLeft: +(minutes.leftSeconds / 60).toFixed(1),
-    resetsAt: minutes.resetsAt || null,
-  };
-}
-
-function projectStatus(project: Project) {
-  if (projectDeliveredSrc(project)) return "ready";
-  if (projectIsGenerating(project)) return "generating";
-  if (project.pendingTask?.kind === "plan") return "planning";
-  if (project.scenes.length) return "planned";
-  if (project.scriptText.trim()) return "script";
-  return "empty";
-}
-
-function projectSummary(project: Project) {
-  return {
-    id: project.id,
-    title: project.title,
-    status: projectStatus(project),
-    style: project.style,
-    aspectRatio: project.aspectRatio,
-    videoUrl: absolute(projectDeliveredSrc(project)) || null,
-    updatedAt: project.updatedAt,
-  };
-}
-
-function projectDetail(project: Project) {
-  return {
-    ...projectSummary(project),
-    language: project.dialogueLanguage || "english",
-    targetDurationSeconds: project.targetDurationSeconds ?? null,
-    script: project.scriptText,
-    scenes: project.scenes.map((scene) => ({
-      index: scene.index,
-      title: scene.title,
-      summary: scene.summary,
-      location: scene.location,
-      seconds: scene.estimatedSeconds,
-      dialogue: scene.dialogue.map((line) => `${line.speaker}: ${line.line}`),
-    })),
-    characters: project.characters
-      .filter((character) => !character.isExtra)
-      .map((character) => ({
-        name: character.name,
-        description: character.description,
-        portraitUrl: absolute(character.portraitPublicPath || character.portraitRemoteUrl || "") || null,
-      })),
-    openQuestions: project.pendingQuestions,
-    error: project.produceError || project.taskError || null,
-  };
-}
-
-async function readJson(response: Response) {
-  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) throw new Error(String(body.error || `Request failed (${response.status}).`));
-  return body;
-}
-
-function jsonRequest(body: unknown, method = "POST") {
-  return new Request(`${CANONICAL_ORIGIN}/api/mcp-internal`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-const sleep = (ms: number) => new Promise<null>((resolve) => setTimeout(() => resolve(null), ms));
-
-// The studio routes stream progress as server-sent events. Read them until the
-// work finishes or the wait runs out; the work itself keeps going in the
-// background either way.
-async function followRun(response: Response, waitMs: number) {
-  if (!response.ok || !(response.headers.get("content-type") || "").includes("text/event-stream")) {
-    await readJson(response);
-    return { finished: true, project: null as Project | null, error: "", status: "" };
-  }
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  const deadline = Date.now() + waitMs;
-  let buffer = "";
-  let project: Project | null = null;
-  let error = "";
-  let status = "";
-  let finished = false;
-  while (!finished) {
-    const left = deadline - Date.now();
-    if (left <= 0) break;
-    const chunk = await Promise.race([reader.read(), sleep(left)]);
-    if (!chunk) break;
-    if (chunk.done) {
-      finished = true;
-      break;
-    }
-    buffer += decoder.decode(chunk.value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop() || "";
-    for (const part of parts) {
-      const line = part.split("\n").find((item) => item.startsWith("data: "));
-      if (!line) continue;
-      try {
-        const event = JSON.parse(line.slice(6)) as StudioEvent;
-        if (event.type === "project") project = event.project;
-        if (event.type === "status") status = event.text;
-        if (event.type === "error") error = event.text;
-        if (event.type === "done") finished = true;
-      } catch {
-        // A partial event; the next chunk completes it.
-      }
-    }
-  }
-  void reader.cancel().catch(() => undefined);
-  return { finished, project, error, status };
-}
-
-async function ownedProject(id: string) {
-  const loaded = await loadWorkspaceProject(id);
-  if ("response" in loaded) throw new Error("Project not found.");
-  return loaded.project;
-}
-
 function registerCustomerTools(server: McpServer, user: AuthUser) {
   server.registerTool(
     "get_account",
     {
       title: "Get account",
-      description: "Show the signed-in Clickframes account: plan, subscription status and the video minutes left this period.",
+      description: "Show the signed-in Clickframes account: plan, subscription status, the video minutes left this period and the video-edit seconds left.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     async () => {
-      const [minutes, membership] = await Promise.all([workflowMinutes(user.id), loadMembership(user.id).catch(() => null)]);
+      const [minutes, membership, editSeconds] = await Promise.all([
+        workflowMinutes(user.id),
+        loadMembership(user.id).catch(() => null),
+        editSecondsView(user.id).catch(() => null),
+      ]);
       return text({
         email: user.email,
         minutes: minutesView(minutes),
+        editSecondsLeft: editSeconds?.remaining ?? null,
         subscription: membership
           ? { plan: membership.name, status: membership.status, renewsOrEndsAt: membership.periodEnd }
           : null,
@@ -264,7 +144,11 @@ function registerCustomerTools(server: McpServer, user: AuthUser) {
       const project = await ownedProject(project_id);
       return text({
         finished: run.finished,
-        note: run.finished ? "Planned. Review the scenes, then call generate_video." : "Still planning in the background. Call get_project in a minute.",
+        note: !run.finished
+          ? "Still planning in the background. Call get_project in a minute."
+          : project.song
+            ? "Planned. Review the scenes, then call cast_characters, confirm_cast and generate_video."
+            : "Planned. Review the scenes and cast (edit_scene, revise_character), then confirm_cast and generate_video.",
         project: projectDetail(project),
       });
     },
@@ -389,13 +273,20 @@ function registerAdminTools(server: McpServer) {
 
 export function buildMcpServer(user: AuthUser) {
   const server = new McpServer(
-    { name: "clickframes", title: "Clickframes", version: "1.0.0" },
+    { name: "clickframes", title: "Clickframes", version: "1.1.0" },
     {
-      instructions:
-        "Clickframes makes short AI videos from a script. Flow: create_project with the script, plan_video to get scenes and characters, show the plan to the user, then generate_video (spends minutes, confirm first) and poll get_project until status is ready.",
+      instructions: [
+        "Clickframes makes short AI videos. Every flow ends with plan_video, a review, then generate_video (spends minutes: confirm with the user first) and get_project until status is ready.",
+        "Ways to start: create_project from a script; write_ad_story for a drama ad about a saved product (propose_ad_story and vary_ad_story first); clone_video_ad to adapt an existing ad to a product; create_song_project for a music video from a song such as a Suno mp3.",
+        "Products: list_products, read_product_page, save_product, add_product_media, attach_product.",
+        "Before generating: edit_scene, add_reference_image, cast_characters (needed for song videos), revise_character, confirm_cast.",
+        "After generating: edit_video redoes a stretch or adds a scene (spends edit seconds or credits: confirm first).",
+        "Files (songs, photos, videos) are passed as a public file_url or as file_base64. Team: get_team, add_team_member, remove_team_member.",
+      ].join(" "),
     },
   );
   registerCustomerTools(server, user);
+  registerStudioTools(server);
   if (isAdmin(user)) registerAdminTools(server);
   return server;
 }

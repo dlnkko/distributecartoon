@@ -6,8 +6,9 @@ import { withAccessToken } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// plan_video waits up to four minutes for the plan to finish.
-export const maxDuration = 300;
+// plan_video waits up to four minutes; clone_video_ad and create_song_project
+// run the clone and song routes in-process, which may take longer.
+export const maxDuration = 800;
 
 async function handle(request: Request) {
   const token = bearerToken(request);
