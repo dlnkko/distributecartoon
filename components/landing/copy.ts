@@ -34,13 +34,13 @@ export const META = {
     "Paste your product page. Clickframes writes the story, locks the characters and directs the whole ad, rendered on your own KIE or Revana API key.",
 };
 
-export const MARQUEE = ["Drama ads", "One-shotted", "No editors", "Your KIE or Revana key", "90 second free trial"];
+export const MARQUEE = ["Drama ads", "One-shotted", "No editors", "Your KIE or Revana key", "You own every ad"];
 
 export const HERO = {
   eyebrow: "The ad format breaking Meta and TikTok right now",
   title: ["Drama Ads That", "Actually Sell."],
-  cta: "Start your 90 second free trial",
-  trust: "No card required · 90 seconds of video · Your KIE or Revana key",
+  cta: "Make your first drama ad",
+  trust: "From $9.99 a month · Cancel anytime · Your KIE or Revana key",
 };
 
 export const WHY = [
@@ -158,7 +158,7 @@ export const FAQ = [
   },
   {
     q: "What do I pay for?",
-    a: "Every plan includes a 90 second free trial. The membership pays for the Clickframes workflow: the story, the shots and the direction. The video itself is billed on your KIE or Revana key.",
+    a: "The membership pays for the Clickframes workflow: the story, the shots and the direction. The video itself is billed on your KIE or Revana key.",
   },
   { q: "How long does it take?", a: "Most ads render in about 10 minutes. A single ad can run up to 10 minutes long." },
   { q: "Who owns the ads?", a: "You do. You own all the rights to every ad you create, for organic and paid." },

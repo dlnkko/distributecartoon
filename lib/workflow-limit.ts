@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { FREE_TRIAL_SECONDS, planById } from "./plans";
+import { planById } from "./plans";
 
 export type PrepKind = "plan" | "clone" | "story" | "brief";
 
@@ -48,10 +48,9 @@ export async function takeWorkflowPrep(
     .in("status", ["active", "trialing", "past_due", "canceling", "completed"])
     .maybeSingle();
   if (memberError) return { ok: false, status: 503, error: "Couldn't check the script limit." };
-  const bonus = Number(membership?.bonus_seconds || 0);
-  const seconds = membership
-    ? (planById(String(membership.plan || ""))?.seconds || 300) + (Number.isFinite(bonus) && bonus > 0 ? bonus : 0)
-    : FREE_TRIAL_SECONDS;
+  if (!membership) return { ok: false, ...MESSAGES.membership };
+  const bonus = Number(membership.bonus_seconds || 0);
+  const seconds = (planById(String(membership.plan || ""))?.seconds || 300) + (Number.isFinite(bonus) && bonus > 0 ? bonus : 0);
   const caps = prepCaps(seconds, kind);
   const { data, error } = await client.rpc("take_workflow_prep", {
     member: userId,

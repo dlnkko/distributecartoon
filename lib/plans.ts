@@ -95,8 +95,6 @@ function minutePlan(minutes: number, price: number, whopPlanId: string, kind: "m
   };
 }
 
-export const FREE_TRIAL_SECONDS = 90;
-
 export const MEMBERSHIP_MINUTES: Array<Plan & { minutes: number }> = [
   minutePlan(5, 9.99, "plan_VKR9Kyz2NlLFs", "monthly"),
   minutePlan(20, 39.9, "plan_yDkc6yT4OEGz0", "monthly"),

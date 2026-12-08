@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { FREE_TRIAL_SECONDS, planById } from "./plans";
+import { planById } from "./plans";
 import { whopClient, whopConfig } from "./whop";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,22 +49,7 @@ export async function workflowMinutes(userId: string): Promise<WorkflowMinutes |
     .eq("user_id", userId)
     .in("status", ["active", "trialing", "past_due", "canceling", "completed"])
     .maybeSingle();
-  if (!membership) {
-    let usedSeconds = 0;
-    for (let from = 0; from < 20000; from += 1000) {
-      const { data: charges } = await client.from("generation_charges").select("credits").eq("user_id", userId).range(from, from + 999);
-      const rows = charges || [];
-      usedSeconds += rows.reduce((sum, row) => sum + Math.max(0, Number(row.credits) || 0), 0);
-      if (rows.length < 1000) break;
-    }
-    return {
-      plan: "trial",
-      totalSeconds: FREE_TRIAL_SECONDS,
-      usedSeconds,
-      leftSeconds: Math.max(0, FREE_TRIAL_SECONDS - usedSeconds),
-      resetsAt: "",
-    };
-  }
+  if (!membership) return null;
 
   const bonus = Number(membership.bonus_seconds || 0);
   const totalSeconds = (planById(String(membership.plan || ""))?.seconds || 300) + (Number.isFinite(bonus) && bonus > 0 ? bonus : 0);

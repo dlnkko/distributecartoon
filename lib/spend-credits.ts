@@ -39,9 +39,6 @@ export async function spendCredits(
     if (/kie api key required/i.test(error.message)) {
       return { ok: false, error: "Add your KIE API key. Video runs on your KIE account." };
     }
-    if (/free trial used up/i.test(error.message)) {
-      return { ok: false, error: "Your 90 free seconds are used. A membership adds minutes every month." };
-    }
     if (/membership required/i.test(error.message)) {
       return { ok: false, error: "Subscribe before generating. The membership pays for the workflow." };
     }

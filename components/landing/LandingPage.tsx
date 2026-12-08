@@ -67,7 +67,7 @@ export function LandingPage() {
               onClick={() => track("hero_cta_click", { place: "header" })}
               className="rounded-xl border border-black/10 bg-white px-3.5 py-2 text-sm font-semibold text-[#3d5afe] shadow-[0_2px_10px_rgba(61,90,254,0.12)]"
             >
-              Start free trial <span aria-hidden="true">→</span>
+              Get started <span aria-hidden="true">→</span>
             </a>
           </nav>
         </div>
@@ -98,8 +98,8 @@ function TopMarquee() {
   const items = [...MARQUEE, ...MARQUEE, ...MARQUEE];
   return (
     <a
-      href="/login"
-      aria-label="Start your 90 second free trial"
+      href="#pricing"
+      aria-label="See pricing"
       onClick={() => track("hero_cta_click", { place: "marquee" })}
       className="lp-bar block overflow-hidden py-2 text-white"
     >
@@ -139,7 +139,7 @@ function Chip({ children }: { children: ReactNode }) {
   );
 }
 
-function Cta({ place, label = HERO.cta, href = "/login", className = "" }: { place: string; label?: string; href?: string; className?: string }) {
+function Cta({ place, label = HERO.cta, href = "#pricing", className = "" }: { place: string; label?: string; href?: string; className?: string }) {
   return (
     <a
       href={href}
@@ -663,7 +663,7 @@ function Pricing() {
 
   return (
     <section id="pricing" className={`${WRAP} scroll-mt-20 pt-32 md:max-w-[56rem]`}>
-      <SectionHead pill="Pricing" title="Your next winning ad." text="Every plan includes a 90 second free trial. No card. The video runs on your own KIE or Revana API key." />
+      <SectionHead pill="Pricing" title="Your next winning ad." text="One monthly membership for the workflow. Cancel anytime. The video runs on your own KIE or Revana API key." />
       <div className="mt-12 grid gap-10 md:grid-cols-[1.05fr_1fr] md:items-center">
         <Reveal>
           <article className="lp-plan rounded-[1.6rem] border border-[#3d5afe]/30 p-6 shadow-[0_30px_60px_-30px_rgba(61,90,254,0.5)]">
@@ -704,18 +704,14 @@ function Pricing() {
               })}
             </div>
             <a
-              href="/login"
-              onClick={() => track("hero_cta_click", { place: "pricing_trial", minutes: String(pick.minutes) })}
+              href={`/checkout/${pick.id}`}
+              onClick={() => track("hero_cta_click", { place: "pricing_subscribe", minutes: String(pick.minutes) })}
               className="btn-primary lp-cta mt-6 w-full justify-center gap-2 rounded-2xl py-3.5 text-base! font-bold! text-white"
             >
-              Start your 90 second free trial <span aria-hidden="true">→</span>
+              Get {pick.minutes} min for {money(pick.price)}/mo <span aria-hidden="true">→</span>
             </a>
-            <p className="mt-2 text-center text-xs text-[#6b7079]">No card required</p>
+            <p className="mt-2 text-center text-xs text-[#6b7079]">Cancel anytime</p>
             <ul className="mt-5 space-y-2 rounded-xl bg-white/70 p-4 text-sm text-[#3f434b] ring-1 ring-black/[0.05]">
-              <li className="flex gap-2.5">
-                <span aria-hidden="true" className="text-[#3d5afe]">✓</span>
-                90 second free trial, once
-              </li>
               <li className="flex gap-2.5">
                 <span aria-hidden="true" className="text-[#3d5afe]">✓</span>
                 {seatLine}
@@ -750,7 +746,7 @@ function Pricing() {
             ))}
           </ol>
           <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[#6b7079]">
-            <span>⚡ 90 second free trial</span>
+            <span>⚡ Cancel anytime</span>
             <span>🔑 Your KIE or Revana key</span>
             <span>🔒 You own every ad</span>
           </div>
@@ -969,7 +965,7 @@ function FinalCta() {
         <div className="mt-8 flex justify-center">
           <Cta place="final" />
         </div>
-        <p className="mt-3 text-[13px] text-[#6b7079]">No card required · 90 seconds of video · Your KIE or Revana key</p>
+        <p className="mt-3 text-[13px] text-[#6b7079]">{HERO.trust}</p>
       </Reveal>
     </section>
   );

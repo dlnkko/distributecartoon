@@ -132,7 +132,7 @@ export function CreditsShop() {
           hint={
             current
               ? `You are on ${currentName}. That plan ends when this one starts.`
-              : "90 seconds free, once. Then workflow minutes every month."
+              : "Workflow minutes every month. Cancel anytime."
           }
           plans={upgrades}
           button={(plan) => (current ? `Upgrade to ${plan.minutes} min / month` : `Get ${plan.minutes} min / month`)}
